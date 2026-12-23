@@ -1,0 +1,25 @@
+{
+  "defaults": {
+    "allowed": true, "current": true, "stopped": false, "expired": false,
+    "checkable": true, "delivered": false, "material": true, "requested": true,
+    "instant": false, "digest": false, "trigger": false, "quiet": false, "quota": true
+  },
+  "cases": [
+    ["改标题后重发，实测条件没有变化", {"material":false,"digest":true}, "silent"],
+    ["找到的是 A Pro，不是旧款 A", {"material":false,"instant":true,"trigger":true}, "silent"],
+    ["来源超时，不能声称没有变化", {"checkable":false,"material":false}, "unknown"],
+    ["发现旧决策关联资料，仅开放本地发现", {"requested":false}, "inbox"],
+    ["新机会未经委托，其他事项的提醒开关不能沿用", {"requested":false,"instant":true,"trigger":true,"digest":true}, "inbox"],
+    ["条件满足，授权一次即时提醒", {"instant":true,"trigger":true,"digest":true}, "notify"],
+    ["重复事件命中已送达记录", {"instant":true,"trigger":true,"delivered":true}, "duplicate"],
+    ["有部分进展，尚未达到即时提醒条件", {"instant":true,"digest":true}, "digest"],
+    ["授权简报但未授权即时提醒", {"trigger":true,"digest":true}, "digest"],
+    ["夜间满足条件，转入次日简报", {"quiet":true,"instant":true,"trigger":true,"digest":true}, "digest"],
+    ["即时额度用完且未开简报", {"instant":true,"trigger":true,"quota":false}, "inbox"],
+    ["未开主动通知", {"trigger":true}, "inbox"],
+    ["授权已撤销的旧简报不得交付", {"allowed":false,"digest":true}, "discard"],
+    ["后台返回时用户已经更改了决定", {"current":false,"instant":true,"trigger":true}, "discard"],
+    ["用户停止优先于查询故障", {"stopped":true,"checkable":false}, "discard"],
+    ["队列中已过期的提醒", {"expired":true,"instant":true,"trigger":true}, "discard"]
+  ]
+}
