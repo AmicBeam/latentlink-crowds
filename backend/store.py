@@ -68,14 +68,18 @@ class Store:
 
     def approve(self, code):
         with self.db() as db:
-            now = int(time.time())
-            row = db.execute(
-                "UPDATE devices SET approved=1,code=NULL,expires=? "
-                "WHERE approved=0 AND code=? AND expires>?",
-                (now + 7 * 86400, code.upper(), now),
-            )
-            if row.rowcount != 1:
-                raise Conflict("设备编号不存在或已失效")
+            self.approve_in(db, code)
+
+    @staticmethod
+    def approve_in(db, code):
+        now = int(time.time())
+        row = db.execute(
+            "UPDATE devices SET approved=1,code=NULL,expires=? "
+            "WHERE approved=0 AND code=? AND expires>?",
+            (now + 7 * 86400, code.upper(), now),
+        )
+        if row.rowcount != 1:
+            raise Conflict("设备编号不存在或已失效")
 
     @staticmethod
     def authenticated(db, device):

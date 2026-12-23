@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from .feishu import Binding
 from .store import Conflict, Store, digest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,10 @@ class Turn(Preview):
     key: UUID
     version: str = Field(pattern="^[a-f0-9]{64}$")
     consent: bool
+
+
+class FeishuConfirmation(BaseModel):
+    code: str = Field(pattern=r"^[0-9A-F]{12}$")
 
 
 class Memory(BaseModel):
@@ -65,6 +70,8 @@ def generate(payload):
 def create_app(path=None, origin=None, model=generate):
     os.umask(0o077)
     store = Store(path or os.environ.get("X_DB", str(ROOT / "private/personal.sqlite")))
+    bot_id = os.getenv("X_FEISHU_APP_ID")
+    bot = Binding(store, bot_id) if bot_id else None
     origin = origin or os.environ.get("X_ORIGIN", "http://127.0.0.1:8765")
     secure = origin.startswith("https://")
     cookie = "__Host-llx" if secure else "llx-dev"
@@ -114,7 +121,19 @@ def create_app(path=None, origin=None, model=generate):
 
     @app.get("/api/status")
     def status(req: Request):
-        return {"authorized": store.authorized(req.state.device)}
+        state = {"authorized": store.authorized(req.state.device)}
+        if bot and state["authorized"]:
+            with store.db() as db:
+                state["feishu"] = "linked" if bot.owner(db) else "available"
+        return state
+
+    @app.post("/api/feishu")
+    def confirm_feishu(req: Request, body: FeishuConfirmation):
+        require(req)
+        if not bot:
+            raise HTTPException(404, "独立机器人未启用")
+        bot.confirm(req.state.device, body.code)
+        return {"ok": True}
 
     @app.post("/api/pair")
     def pair(req: Request, response: Response):

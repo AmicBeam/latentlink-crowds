@@ -88,3 +88,14 @@
 .live .timeline {
   max-height: 46dvh;
 }
+.live .bot-pair {
+  margin-bottom: 16px;
+}
+.live .bot-pair input {
+  padding: 10px;
+  font: 16px monospace;
+  width: 15ch;
+  border-radius: 10px;
+  border: 1px solid var(--sea);
+  margin: 0 8px 8px 0;
+}

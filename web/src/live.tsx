@@ -56,6 +56,9 @@ const time = (n: number) =>
 export function Live() {
   const [space, setSpace] = useState<Workspace>();
   const [selected, choose] = useState<string[]>([]);
+  type BotState = "linked" | "available";
+  const [bot, setBot] = useState<BotState>();
+  const [binding, setBinding] = useState("");
   const [code, pair] = useState("");
   const [busy, wait] = useState(false);
   const [error, report] = useState("");
@@ -85,8 +88,9 @@ export function Live() {
     choose((ids) => ids.filter((id) => next.facts.some((f) => f.id === id)));
   }
   async function reload() {
-    const status = await api<{ authorized: boolean }>("status");
+    const status = await api<{ authorized: boolean; feishu?: BotState }>("status");
     if (status.authorized) {
+      setBot(status.feishu);
       replace(await api<Workspace>("workspace"));
       pair("");
     } else setSpace(undefined);
@@ -157,13 +161,12 @@ export function Live() {
                 <h3>本次设备编号</h3>
                 <strong className="pair">{code}</strong>
                 <p>
-                  在你与 Codex 的原飞书私聊中发送“授权我的设备 {code}
-                  ”。编号有效期 10
+                  已绑定独立 X 机器人时，在其私聊中发送“授权我的设备 {code}”。首次使用请由服务所有者在服务器批准。编号有效期 10
                   分钟，批准后此页面自动连接。请只确认自己正在使用的设备。
                 </p>
               </>
             ) : (
-              <p>生成编号后，回到原会话批准这台设备。授权持续 7 天。</p>
+              <p>生成编号后，请通过已绑定的 X 机器人或服务器终端批准。授权持续 7 天。</p>
             )}
             <button
               className="solid"
@@ -201,6 +204,37 @@ export function Live() {
                 此设备退出
               </button>
             </div>
+            {bot === "linked" && <p>已绑定独立飞书机器人 · 仅限本人私聊授权设备</p>}
+            {bot === "available" && (
+              <details className="bot-pair">
+                <summary>绑定独立飞书机器人</summary>
+                <p>
+                  私聊 X 发送“申请绑定”，在这里填写它回复的 12 位编号。
+                  绑定后，该账号可以批准新设备访问你的全部个人记录。请勿使用他人转发的编号。
+                </p>
+                <input
+                  aria-label="飞书绑定编号"
+                  placeholder="12 位编号"
+                  autoComplete="off"
+                  maxLength={12}
+                  value={binding}
+                  onChange={(e) => setBinding(e.target.value.toUpperCase().trim())}
+                />
+                <button
+                  className="solid"
+                  disabled={busy || !/^[A-F0-9]{12}$/.test(binding)}
+                  onClick={() =>
+                    perform(async () => {
+                      await api("feishu", { code: binding });
+                      setBinding("");
+                      await reload();
+                    })
+                  }
+                >
+                  确认绑定本人飞书
+                </button>
+              </details>
+            )}
             {!plan && !edit && warning}
             <Conversation
               visible
