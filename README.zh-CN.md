@@ -2,6 +2,8 @@
 
 [English](README.md) · 简体中文
 
+**源码公开，按[非商业许可证](LICENSE)授权。**
+
 *发现那些早已存在，却尚未被看见的联系。*
 
 LatentLink CROWDS 探索如何让自主智能体发现人与人、知识、需求和资源之间的潜在联系。第一版从一个人的生活出发，关注那些聊完以后仍然没有答案的问题。
@@ -59,3 +61,11 @@ python3 checks/sequence.py
 [开源选型记录](docs/reuse.md)区分了已验证的组件和借鉴的设计。[评估方案](specs/evaluation.md)说明如何比较记忆召回、跨轮接续、错过的机会和不必要的打扰。
 
 欢迎从一个小例子开始，描述 X 在什么情况下应该改变判断或保持沉默。请写明输入、期望行为和禁止行为。只提交合成样例，个人消息、凭据、日志和数据库请留在仓库之外。
+
+## 许可证
+
+本仓库的原创代码、文档和示例采用 [PolyForm Noncommercial License 1.0.0](LICENSE)。你可以按照许可条款将它们用于非商业目的，也可以为此修改它们。分发副本时，请附上许可证全文或其网址，并保留下方的版权声明。
+
+许可证的 *Noncommercial Organizations* 条款还允许列明的特定机构使用。超出许可范围的商业用途须另行取得权利人授权。第三方组件沿用各自的许可证。
+
+Required Notice: Copyright 2026 AmicBeam (https://github.com/AmicBeam/latentlink-crowds)

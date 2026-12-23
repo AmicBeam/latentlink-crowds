@@ -2,6 +2,8 @@
 
 English · [简体中文](README.zh-CN.md)
 
+**Source available for [noncommercial use](LICENSE).**
+
 *Discover the connections that already exist.*
 
 LatentLink CROWDS is a research project for an autonomous AI agent that discovers hidden connections between people, knowledge, needs and resources. The first design focuses on one person and a question that can outlive a chat.
@@ -59,3 +61,11 @@ X treats permission to read, use a remote model, search externally and send a no
 The [implementation notes](docs/reuse.md) explain which open-source components have been tested and which are design references. The [evaluation plan](specs/evaluation.md) defines comparisons for recall, continuity, missed opportunities and unnecessary interruptions.
 
 A useful first contribution is a small, reproducible case where X should change its mind or stay silent. Include the inputs, expected action and forbidden action. Use synthetic examples only. Keep personal messages, credentials, logs and databases out of the repository.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](LICENSE) applies to the original code, documentation and examples in this repository. You may use and adapt them for noncommercial purposes under its terms. If you share a copy, include the license or its URL and the required notice below.
+
+The license also permits use by certain organizations listed in its *Noncommercial Organizations* section. For commercial use outside the permissions in the license, obtain separate permission from the rights holder. Third-party components retain their own licenses.
+
+Required Notice: Copyright 2026 AmicBeam (https://github.com/AmicBeam/latentlink-crowds)
