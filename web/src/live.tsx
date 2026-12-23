@@ -14,8 +14,8 @@ import {
   type ConversationHandle,
   type Pending,
 } from "./conversation";
-import { Files, formats, type Media } from "./attachments";
-import type { Entry, Attachment } from "./model";
+import { Files, type Media } from "./attachments";
+import type { Entry } from "./model";
 import "./live.css";
 import { Introduction, type Intro, type Profile } from "./introduction";
 
@@ -32,20 +32,6 @@ type Input = Partial<Media> & {
   question: string;
   refs: string[];
   facts: string[];
-};
-type Plan = {
-  payload: {
-    近期对话: { role: string; text: string }[];
-    明确引用: { role: string; text: string }[];
-    已确认的当前记忆: string[];
-    当前问题: string;
-    附件?: Attachment[];
-    本轮个人资料?: Record<string, string>;
-  };
-  version: string;
-  input: Input;
-  key: string;
-  clear: () => (() => void) | void;
 };
 type Edit = { source: Entry; text: string; revision: number };
 
@@ -100,7 +86,6 @@ export function Live() {
   const [error, report] = useState("");
   const [restore, setRestore] = useState<() => void>();
   const [pending, setPending] = useState<Pending>();
-  const [plan, setPlan] = useState<Plan>();
   const [edit, setEdit] = useState<Edit>();
   const dlg = useRef<HTMLDialogElement>(null);
   const current = new Map(space?.facts.map((m) => [m.id, m]));
@@ -181,12 +166,11 @@ export function Live() {
     return () => clearInterval(poll);
   }, [code, space]);
   useEffect(() => {
-    if (plan || edit) dlg.current?.showModal();
+    if (edit) dlg.current?.showModal();
     else dlg.current?.close();
-  }, [plan, !!edit]);
+  }, [!!edit]);
   function close() {
     if (!busy) {
-      setPlan(undefined);
       setEdit(undefined);
       report("");
     }
@@ -232,20 +216,13 @@ export function Live() {
       personal,
       ...media,
     };
-    void perform(async () => {
-      const preview = await api<Pick<Plan, "payload" | "version">>(
-        "preview",
-        input,
-      );
-      setPlan({ ...preview, input, key: crypto.randomUUID(), clear });
-    });
+    void perform(() => sendTurn(input, clear));
   }
-  async function sendTurn(plan: Plan) {
-    setPlan(undefined);
+  async function sendTurn(input: Input, clear: () => (() => void) | void) {
     setRestore(undefined);
-    const recover = plan.clear();
+    const recover = clear();
     const current: Pending = {
-      question: plan.input.question,
+      question: input.question,
       steps: [],
       text: "",
     };
@@ -259,9 +236,8 @@ export function Live() {
           Accept: "application/x-ndjson",
         },
         body: JSON.stringify({
-          ...plan.input,
-          key: plan.key,
-          version: plan.version,
+          ...input,
+          key: crypto.randomUUID(),
           consent: true,
         }),
       });
@@ -421,7 +397,7 @@ export function Live() {
                     <PanelRight size={18} />
                   </button>
                 </div>
-                {!plan && !edit && warning}
+                {!edit && warning}
                 {restore && !busy && (
                   <button
                     className="restore"
@@ -487,7 +463,7 @@ export function Live() {
                   >
                     <div className="scope">
                       <h3>本轮上下文</h3>
-                      <p>只带入你选中的记忆和资料，发送前可逐项核对。</p>
+                      <p>勾选记忆或个人背景，随本轮问题一起发送。</p>
                       <div className="profileBar">
                         <button
                           disabled={busy}
@@ -532,7 +508,7 @@ export function Live() {
                                   )
                                 }
                               >
-                                用个人背景预览第一问
+                                带上个人背景，发送第一问
                               </button>
                             )}
                           </>
@@ -759,8 +735,8 @@ export function Live() {
                     )}
                     {bot === "linked" && (
                       <p>
-                        已绑定本人飞书。可私聊提问，确认后发送给
-                        Codex，也可以授权新设备。
+                        已绑定本人飞书。私聊问题直接发送给
+                        Codex，回答保存在个人空间。也可以授权新设备。
                       </p>
                     )}
                     {bot === "available" && (
@@ -768,7 +744,8 @@ export function Live() {
                         <summary>绑定独立飞书机器人</summary>
                         <p>
                           私聊 X 发送“申请绑定”，在这里填写它回复的 12 位编号。
-                          绑定后，该账号可以批准新设备访问你的全部个人记录。请勿使用他人转发的编号。
+                          绑定后，私聊问题会直接发送给远程
+                          Codex，问答保存在个人空间。该账号可以批准新设备访问你的全部个人记录。请勿使用他人转发的编号。
                         </p>
                         <input
                           aria-label="飞书绑定编号"
@@ -841,79 +818,11 @@ export function Live() {
                 <button
                   className="close"
                   disabled={busy}
-                  aria-label="关闭预览"
+                  aria-label="关闭记忆编辑"
                   onClick={close}
                 >
                   <X size={18} />
                 </button>
-                {plan && (
-                  <>
-                    <h2 id="liveTitle">确认本次发送内容</h2>
-                    <p>
-                      以下内容将交给远程 Codex 处理。成功后问答会保存在 X
-                      服务器，直到你清空。请勿输入密钥或敏感资料。
-                    </p>
-                    <div className="payload">
-                      {plan.payload.本轮个人资料 && (
-                        <>
-                          <h4>本轮个人资料</h4>
-                          {Object.entries(plan.payload.本轮个人资料).map(
-                            ([k, v]) => (
-                              <p key={k}>
-                                {k}　{v}
-                              </p>
-                            ),
-                          )}
-                        </>
-                      )}
-                      {plan.payload.附件 && (
-                        <>
-                          <h4>本轮附件</h4>
-                          <p>
-                            图片发送最长边 2048
-                            像素的预览图。文档只发送提取的正文。
-                            {plan.input.temporary
-                              ? "本轮结束后删除上传的原件。"
-                              : "上传的原件保留 7 天。"}
-                            问答中引用的内容仍会保留。
-                          </p>
-                          <Files items={plan.payload.附件} preview />
-                        </>
-                      )}
-                      {plan.input.output && (
-                        <p className="delivery">
-                          随回复生成{formats[plan.input.output]}，保留 7 天。
-                        </p>
-                      )}
-                      <h4>当前问题</h4>
-                      <p>{plan.input.question}</p>
-                      {(
-                        ["明确引用", "近期对话", "已确认的当前记忆"] as const
-                      ).map((key) => (
-                        <details key={key} open={!!plan.payload[key].length}>
-                          <summary>
-                            {key} · {plan.payload[key].length}
-                          </summary>
-                          {plan.payload[key].map((m, i) => (
-                            <p key={i}>
-                              {typeof m === "string"
-                                ? m
-                                : (m.role === "user" ? "我　" : "X　") + m.text}
-                            </p>
-                          ))}
-                        </details>
-                      ))}
-                    </div>
-                    {warning}
-                    <button
-                      className="solid"
-                      disabled={busy || !!error}
-                      onClick={() => perform(() => sendTurn(plan))}
-                    >
-                      {busy ? "X 正在思考…" : "允许本次推理并保存"}
-                    </button>
-                  </>
-                )}
                 {edit && (
                   <>
                     <h2 id="liveTitle">

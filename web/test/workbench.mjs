@@ -135,10 +135,22 @@ for i in range(28):
       String(width) + ":" + dims,
     );
   }
-  await click("预览发送");
-  assert.match(await page.locator(".payload").innerText(), /主会话草稿/);
-  await click("允许本次推理并保存");
+  const requests = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/preview") || r.url().endsWith("/api/turn"))
+      requests.push(r);
+  });
+  await input.press("Shift+Enter");
+  assert.equal(requests.length, 0);
+  await input.press("Enter");
   await page.locator(".turn:not(.pending)").nth(57).waitFor();
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0].url().endsWith("/api/turn"));
+  const turn = requests[0].postDataJSON();
+  assert.equal(turn.question, "主会话草稿");
+  assert.equal(turn.refs.length, 1);
+  assert.equal(turn.facts.length, 1);
+  assert.equal(await page.locator("dialog[open]").count(), 0);
   let configured = false;
   await page.route("**/api/status", (route) =>
     route.fulfill({

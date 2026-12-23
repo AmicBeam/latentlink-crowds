@@ -19,7 +19,6 @@ from .store import Conflict, Store, digest
 class Binding:
     def __init__(self, store, app_id, model=None):
         self.model = model
-        self.pending = None
         if not re.fullmatch(r"cli_[a-zA-Z0-9]+", app_id):
             raise ValueError("Invalid X_FEISHU_APP_ID")
         self.store = store
@@ -107,26 +106,12 @@ class Binding:
                 or text in ("申请绑定", "帮助")
                 or not self.model
             ):
-                return "已绑定。私聊发送文字问题，确认后交给 Codex。仅在核对本人浏览器后发送“授权我的设备 设备编号”。"
-            if text == "取消":
-                self.pending = None
-                return "待发送的问题已取消。"
+                return "已绑定。私聊问题直接交给远程 Codex，成功后问答保存在 X。仅在核对本人浏览器后发送“授权我的设备 设备编号”。"
+            if text == "取消" or re.fullmatch(r"确认发送\s+[0-9a-fA-F]{6}", text):
+                return "现在直接发送问题即可，无需确认编号。"
             if not text or len(text) > 2000:
                 return "每次请发送 1 至 2000 字。图片、文件和引用请使用 X 网页。"
-            if not text.startswith("确认发送"):
-                code = secrets.token_hex(3).upper()
-                version = self.store.context(db, text, [], [])[2]
-                self.pending = (actor, code, text, version, now + 300)
-                return f"本轮只将刚才这条文字发给远程 Codex，问答成功后会保存到 X 个人空间。5 分钟内回复「确认发送 {code}」或「取消」。新问题会替换本次待发送内容。"
-            if (
-                not self.pending
-                or self.pending[0] != actor
-                or now >= self.pending[4]
-                or text.split() != ["确认发送", self.pending[1]]
-            ):
-                return "确认编号无效或已过期，请核对最新编号或重新提问。"
-            _, _, question, version, _ = self.pending
-            self.pending = None
+            question = text
             # This non-cookie ID cannot authenticate an HTTP client. It is revoked on unlink.
             device = "feishu:" + str(uuid4())
             db.execute(
@@ -137,7 +122,7 @@ class Binding:
         try:
             key = str(uuid4())
             topic, payload, epoch = self.store.start(
-                device, key, question, [], [], version
+                device, key, question, [], [], None
             )
             try:
                 answer = self.model(payload)
@@ -230,11 +215,6 @@ def main():
                         stamp.touch(mode=0o600)
                     else:
                         stamp.unlink(missing_ok=True)
-                pool.submit(expire)
-
-        def expire():
-            if binding.pending and binding.pending[4] <= time.time():
-                binding.pending = None
 
         monitor_thread = Thread(target=monitor, daemon=True)
         monitor_thread.start()

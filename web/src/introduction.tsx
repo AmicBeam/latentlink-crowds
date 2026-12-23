@@ -190,7 +190,7 @@ export function Introduction({ intro, busy, error, save, cancel, ask }: Props) {
               </div>
               {pick("evidence", ["按需说明", "列出依据与不确定性"])}
               <p>
-                回答偏好会出现在发送预览里。称呼、目标和其他背景要在主会话单独勾选才会带入。
+                发送问题时默认带上回答偏好。称呼、目标和其他背景要在主会话单独勾选才会带入。
               </p>
             </>
           )}

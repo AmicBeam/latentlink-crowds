@@ -62,7 +62,7 @@ class Preview(BaseModel):
 
 class Turn(Preview):
     key: UUID
-    version: str = Field(pattern="^[a-f0-9]{64}$")
+    version: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     consent: bool
 
 

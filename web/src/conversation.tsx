@@ -347,15 +347,15 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
             type="submit"
             disabled={!canSend || missing || remote?.busy || files.loading}
           >
-            {remote ? (remote.busy ? "处理中" : "预览发送") : "本地发送"}{" "}
+            {remote ? (remote.busy ? "处理中" : "发送") : "本地发送"}{" "}
             <ArrowUp size={17} />
           </button>
         </div>
       </form>
       {remote && (
         <p className="attachmentHint">
-          支持粘贴、拖放图片或文件 · 选中即上传到个人服务器，草稿暂存 30
-          分钟。每轮最多 4 份，单份 8 MiB，合计 16 MiB。
+          发送即交给远程 Codex，问答保存在个人空间。附件选中即上传，草稿暂存 30
+          分钟。
         </p>
       )}
       <p className="chatNote">

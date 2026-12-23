@@ -126,24 +126,14 @@ class Feishu(unittest.TestCase):
         self.bot.model = model
         self.assertIsNone(self.bot.receive(self.event("提问", user="stranger")))
 
-        def ask(text):
-            return re.search(
-                "确认发送 [0-9A-F]{6}", self.bot.receive(self.event(text))
-            )[0]
-
-        one = ask("旧问题")
-        two = ask("新问题")
-        self.assertIn("无效", self.bot.receive(self.event(one)))
-        self.assertIsNone(self.bot.receive(self.event(two, kind="group")))
-        self.assertIsNone(self.bot.receive(self.event(two, user="stranger")))
-        self.assertIn("取消", self.bot.receive(self.event("取消")))
-        self.assertIn("无效", self.bot.receive(self.event(two)))
-        three = ask("实际问题")
+        self.assertIsNone(self.bot.receive(self.event("提问", kind="group")))
+        self.assertIn("无需确认", self.bot.receive(self.event("确认发送 ABC123")))
+        self.assertIn("无需确认", self.bot.receive(self.event("取消")))
+        self.assertIn("已绑定", self.bot.receive(self.event("帮助")))
         self.assertEqual(calls, [])
-        event = self.event(three)
+        event = self.event("实际问题")
         self.assertEqual(self.bot.receive(event), "回答")
         self.assertIsNone(self.bot.receive(event))
-        self.assertIn("无效", self.bot.receive(self.event(three)))
         self.assertEqual(
             calls,
             [
@@ -159,10 +149,14 @@ class Feishu(unittest.TestCase):
             [m["text"] for m in self.web.get("/api/workspace").json()["entries"]],
             ["实际问题", "回答"],
         )
-        four = ask("不应处理")
-        self.store.clear()
-        self.assertIn("变化", self.bot.receive(self.event(four)))
-        self.assertEqual(len(calls), 1)
+
+        def clear_during_turn(payload):
+            self.store.clear()
+            return "不应保存"
+
+        self.bot.model = clear_during_turn
+        self.assertIn("未保存", self.bot.receive(self.event("清空时正在处理的问题")))
+        self.assertEqual(self.store.read()["entries"], [])
         with self.store.db() as db:
             self.assertFalse(
                 db.execute(

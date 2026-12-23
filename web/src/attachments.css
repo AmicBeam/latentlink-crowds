@@ -104,11 +104,6 @@
   margin: 6px 0 0;
   line-height: 1.6;
 }
-.live .delivery {
-  font-size: 14px;
-  color: #18695c;
-  margin: 8px 0;
-}
 @media (max-width: 385px) {
   .attachmentTools label svg {
     display: none;

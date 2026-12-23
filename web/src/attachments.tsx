@@ -52,14 +52,12 @@ export function Files({
   onRemove,
   again,
   busy = false,
-  preview = false,
   refresh,
 }: {
   items?: Attachment[];
   onRemove?: (file: Attachment) => void;
   again?: (file: Attachment) => void;
   busy?: boolean;
-  preview?: boolean;
   refresh?: () => void;
 }) {
   const dlg = useRef<HTMLDialogElement>(null);
@@ -100,14 +98,11 @@ export function Files({
                   {expired
                     ? "已过期或移除"
                     : onRemove
-                      ? "待发送"
-                      : preview
-                        ? f.image
-                          ? "发送预览图"
-                          : "发送提取正文"
-                        : new Date(f.expires * 1000).toLocaleDateString(
-                            "zh-CN",
-                          ) + " 到期"}
+                      ? f.image
+                        ? "待发送图片"
+                        : "待发送正文"
+                      : new Date(f.expires * 1000).toLocaleDateString("zh-CN") +
+                        " 到期"}
                 </small>
               </div>
               {!expired && !onRemove && (
@@ -168,7 +163,7 @@ export function Files({
             {!!f.cut && !expired && (
               <small className="cut">正文已截断，仅使用前 12,000 字。</small>
             )}
-            {preview && f.body && (
+            {onRemove && f.body && (
               <details>
                 <summary>检查提取的正文</summary>
                 <pre>{f.body}</pre>
@@ -328,6 +323,7 @@ export function AttachmentPanel({
         />
         <button
           type="button"
+          title="每轮最多 4 份，单份 8 MiB，合计 16 MiB"
           disabled={disabled}
           onClick={() => picker.current?.click()}
         >

@@ -64,10 +64,7 @@ try {
   async function send(text, expected) {
     const n = await page.locator(".turn").count();
     await page.getByLabel("主会话输入").fill(text);
-    await click("预览发送");
-    await page.locator(".payload").waitFor();
-    if (n) await snap("preview");
-    await click("允许本次推理并保存");
+    await click("发送");
     await page
       .locator(".turn:not(.pending)")
       .nth(n + 1)

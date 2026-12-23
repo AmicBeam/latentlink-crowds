@@ -124,7 +124,7 @@ def upload(store, device, name, raw, epoch=None):
                 int(data.get("truncated", False)),
             ),
         )
-        return metadata(db, fid)
+        return {**metadata(db, fid), "body": data.get("text")}
 
 
 def entries(db):

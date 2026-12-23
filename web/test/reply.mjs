@@ -87,8 +87,7 @@ try {
   await page.locator(".compose").waitFor();
   await page.reload();
   await page.getByLabel("主会话输入").fill("怎么展示我的项目？");
-  await click("预览发送");
-  await click("允许本次推理并保存");
+  await click("发送");
   await page
     .locator(".pending .progress summary")
     .filter({ hasText: "网页搜索" })

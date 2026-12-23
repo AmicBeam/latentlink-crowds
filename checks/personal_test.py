@@ -109,6 +109,24 @@ class Personal(unittest.TestCase):
         self.send("别的话题")
         self.assertEqual(self.sent[-1]["已确认的当前记忆"], [])
 
+    def test_direct_send(self):
+        fields = {
+            "question": "直接提问",
+            "refs": [],
+            "facts": [],
+            "key": str(uuid4()),
+            "consent": True,
+        }
+        self.assertEqual(self.post("turn", **fields).status_code, 401)
+        self.login()
+        self.assertEqual(
+            self.post("turn", **{**fields, "consent": False}).status_code, 403
+        )
+        self.assertEqual(self.post("turn", **fields).status_code, 200)
+        self.assertEqual(self.post("turn", **fields).status_code, 409)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["当前问题"], "直接提问")
+
     def test_duplicates_missing_consent_and_unknown_refs(self):
         self.login()
         fields = self.plan("一次")

@@ -70,7 +70,7 @@ async def response(store, device, key, topic, epoch, body, source):
         )
 
     try:
-        yield step("stage", "已确认本轮材料")
+        yield step("stage", "已整理本轮材料")
         result = None
         async with asyncio.timeout(110):
             try:
@@ -98,7 +98,7 @@ async def response(store, device, key, topic, epoch, body, source):
     except Conflict as exc:
         yield frame(error=str(exc))
     except (OSError, RuntimeError, ValueError, TimeoutError):
-        yield frame(error="本次生成中断，未保存回答。请重新预览后再试。")
+        yield frame(error="本次生成中断，未保存回答。请稍后重试。")
     finally:
         if not committed:
             finish(None)

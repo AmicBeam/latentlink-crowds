@@ -47,14 +47,6 @@
   opacity: 0.55;
   cursor: wait;
 }
-.live .payload {
-  max-height: 40dvh;
-  overflow: auto;
-  margin-bottom: 16px;
-  padding: 15px;
-  background: #f7f8f4;
-  border-radius: 14px;
-}
 .live p,
 .live label span {
   white-space: pre-wrap;

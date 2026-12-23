@@ -223,8 +223,10 @@ class Store:
             topic, payload, current, epoch = self.context(
                 db, question, refs, facts, selection, media, device
             )
-            if current != version:
-                raise Conflict("上下文发生变化，请重新预览")
+            # Direct sends resolve the selected context once in this transaction.
+            # Older clients may pin a revision returned by /api/preview.
+            if version is not None and current != version:
+                raise Conflict("上下文发生变化，请刷新后重新发送")
             now = int(time.time())
             db.execute(
                 "UPDATE requests SET state='interrupted' WHERE state='running' AND created<?",

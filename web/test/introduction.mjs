@@ -99,22 +99,31 @@ try {
   await page.locator(".compose").waitFor();
   await page.reload();
   await page.getByLabel("主会话输入").fill("你好");
-  await click("预览发送");
-  const preview = page.locator(".payload");
-  assert.match(await preview.innerText(), /简短/);
-  assert.doesNotMatch(await preview.innerText(), /摄影/);
-  await click("关闭预览");
-  await click("用个人背景预览第一问");
-  assert.match(await preview.innerText(), /摄影/);
-  await click("关闭预览");
+  const sent = [];
+  await page.route("**/api/turn", (route) => {
+    const data = route.request().postDataJSON();
+    sent.push(data);
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: JSON.stringify({ workspace: { entries: [], facts: [] } }) + "\n",
+    });
+  });
+  await click("发送");
+  await page.getByLabel("主会话输入").fill("新草稿");
+  await click("带上个人背景，发送第一问");
+  await page.getByRole("button", { name: "我的资料与偏好" }).waitFor();
   await click("我的资料与偏好");
   page.once("dialog", (d) => d.accept());
   await click("删除个人资料");
   await page.getByText("让 X 了解我").waitFor();
-  assert.equal(await page.getByLabel("主会话输入").inputValue(), "你好");
+  assert.equal(await page.getByLabel("主会话输入").inputValue(), "新草稿");
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].personal.style);
+  assert.equal(sent[0].personal.background, false);
+  assert.equal(sent[1].personal.background, true);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS introduction, follow-up, reload, scoped preview and deletion",
+    "PASS introduction, follow-up, reload, direct send scope and deletion",
   );
 } finally {
   if (browser) await browser.close();

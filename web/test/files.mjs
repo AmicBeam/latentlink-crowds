@@ -91,13 +91,12 @@ try {
     .getByLabel("主会话输入")
     .fill("请写出图片里的字母和右上角圆点的颜色，再写出文档给出的三位编号。");
   await snapshot("attached");
-  await click("预览发送");
-  await page.locator(".payload .thumb").click();
+  await page.locator(".compose .thumb").click();
   await page.locator(".lightbox[open] img").waitFor();
   await click("关闭图片");
   await page.getByText("检查提取的正文").click();
   await page.getByText("本次测试的编号是 735。").waitFor();
-  await click("允许本次推理并保存");
+  await click("发送");
   await page.locator(".assistant .file").waitFor({ timeout: 125000 });
   const content = await page.locator(".assistant .reply").innerText();
   console.log(content.slice(0, 110));
