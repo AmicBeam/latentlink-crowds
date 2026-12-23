@@ -62,6 +62,8 @@ The [implementation notes](docs/reuse.md) explain which open-source components h
 
 A useful first contribution is a small, reproducible case where X should change its mind or stay silent. Include the inputs, expected action and forbidden action. Use synthetic examples only. Keep personal messages, credentials, logs and databases out of the repository.
 
+Before submitting a pull request, read the [contribution guide](CONTRIBUTING.md) and [Individual CLA](CLA.md). Contributors keep ownership and allow the project owner to use and relicense their contributions commercially. Sign once per version in a new PR comment. [Receipts](https://github.com/AmicBeam/latentlink-crowds/issues/1) are public. Discussions and bug reports do not require a signature.
+
 ## License
 
 [PolyForm Noncommercial License 1.0.0](LICENSE) applies to the original code, documentation and examples in this repository. You may use and adapt them for noncommercial purposes under its terms. If you share a copy, include the license or its URL and the required notice below.
