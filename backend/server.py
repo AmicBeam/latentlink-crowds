@@ -40,6 +40,7 @@ class Preview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     personal: Selection | None = None
     question: Text
+    new_topic: bool = False
     files: list[Ref] = Field(default_factory=list, max_length=4)
     output: Literal["", "png", "txt", "md", "csv"] = ""
     temporary: bool = False
@@ -349,8 +350,7 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             raise HTTPException(403, "本次未允许远程推理")
         # Use the normal concurrency and revocation checks. No conversation is saved.
         device, key = req.state.device, str(uuid4())
-        preview = store.preview(body.goal, [], [])
-        _, _, epoch = store.start(device, key, body.goal, [], [], preview["version"])
+        _, _, epoch = store.start(device, key, body.goal, [], [], None, new_topic=True)
         try:
             question = model(
                 {
@@ -387,6 +387,7 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             body.selection(),
             body.media(),
             req.state.device,
+            new_topic=body.new_topic,
         )
 
     @app.post("/api/turn")
@@ -405,6 +406,7 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             body.version,
             body.selection(),
             body.media(),
+            new_topic=body.new_topic,
         )
         if req.headers.get("accept") == "application/x-ndjson":
 

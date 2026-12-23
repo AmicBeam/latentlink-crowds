@@ -203,3 +203,22 @@
     font-size: 15px;
   }
 }
+.composeActions .newTopic {
+  background: transparent;
+  border: 1px solid #bddbd6;
+  margin-right: auto;
+  margin-left: 6px;
+}
+.composeActions .newTopic[aria-pressed="true"] {
+  background: #145e55;
+  color: white;
+}
+@media (max-width: 420px) {
+  .compose .composeActions button {
+    padding-inline: 8px;
+    gap: 3px;
+  }
+  .compose .composeActions .newTopic {
+    margin-inline: auto;
+  }
+}

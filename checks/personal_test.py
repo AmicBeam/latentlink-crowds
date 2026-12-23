@@ -45,15 +45,22 @@ class Personal(unittest.TestCase):
             self.db.approve(code)
         self.assertTrue(self.client.get("/api/status").json()["authorized"])
 
-    def plan(self, question, refs=(), facts=()):
-        fields = {"question": question, "refs": refs, "facts": facts}
+    def plan(self, question, refs=(), facts=(), *, new_topic=False):
+        fields = {
+            "question": question,
+            "refs": refs,
+            "facts": facts,
+            "new_topic": new_topic,
+        }
         preview = self.post("preview", **fields).json()
         return dict(
             **fields, consent=True, key=str(uuid4()), version=preview["version"]
         )
 
-    def send(self, question, refs=(), facts=()):
-        response = self.post("turn", **self.plan(question, refs, facts))
+    def send(self, question, refs=(), facts=(), *, new_topic=False):
+        response = self.post(
+            "turn", **self.plan(question, refs, facts, new_topic=new_topic)
+        )
         self.assertEqual(response.status_code, 200)
         return response.json()["entries"][-2:]
 
@@ -76,7 +83,7 @@ class Personal(unittest.TestCase):
     def test_parallel_topics_and_comparison(self):
         self.login()
         a, b = self.send("工作")
-        c, d = self.send("娱乐")
+        c, d = self.send("娱乐", new_topic=True)
         e, _f = self.send("工作第二项", [b["id"]])
         self.assertEqual(a["topic"], e["topic"])
         self.assertNotIn("娱乐", str(self.sent[-1]))
@@ -87,6 +94,41 @@ class Personal(unittest.TestCase):
             [r["text"] for r in self.sent[-1]["明确引用"]], ["工作", "回答2"]
         )
         self.assertEqual(Store(self.db.path).read()["entries"][-1]["id"], h["id"])
+
+    def test_shared_context_limit_and_stale_version(self):
+        self.login()
+        for i in range(6):
+            self.send(f"问题{i}")
+        history = self.sent[-1]["近期对话"]
+        self.assertEqual(len(history), 8)
+        self.assertEqual(history[0]["text"], "问题1")
+        self.assertEqual(history[-1]["text"], "回答5")
+        plan = self.plan("旧版预览")
+        self.send("换话题", new_topic=True)
+        self.assertEqual(self.sent[-1]["近期对话"], [])
+        self.assertEqual(self.post("turn", **plan).status_code, 409)
+        self.send("继续")
+        self.assertEqual(
+            [m["text"] for m in self.sent[-1]["近期对话"]], ["换话题", "回答7"]
+        )
+
+    def test_busy_then_failed_turn_keeps_previous_topic(self):
+        from backend.store import digest
+
+        self.login()
+        a, _ = self.send("之前的话题")
+        device = digest(self.client.cookies["__Host-llx"])
+        key = str(uuid4())
+        topic, _, epoch = self.db.start(
+            device, key, "临时问题", [], [], None, new_topic=True
+        )
+        self.assertEqual(self.post("turn", **self.plan("继续")).status_code, 409)
+        self.assertFalse(
+            self.db.finish(device, key, topic, epoch, "临时问题", [], None)
+        )
+        b, _ = self.send("继续")
+        self.assertEqual(a["topic"], b["topic"])
+        self.assertNotIn("临时问题", str(self.sent[-1]))
 
     def test_manual_revision_and_stale_preview(self):
         self.login()

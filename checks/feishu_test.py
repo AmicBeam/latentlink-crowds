@@ -25,10 +25,16 @@ class Feishu(unittest.TestCase):
         db = Path(tmp.name) / "unit.sqlite"
         self.store = Store(db)
         self.bot = Binding(self.store, "cli_test")
+        self.web_calls = []
+
+        def model(data):
+            self.web_calls.append(data)
+            return "网页回答" + str(len(self.web_calls))
+
         self.origin = "https://x.test"
         with patch.dict(os.environ, X_FEISHU_APP_ID="cli_test"):
             self.web = TestClient(
-                create_app(db, self.origin),
+                create_app(db, self.origin, model=model),
                 base_url=self.origin,
                 headers={"Origin": self.origin},
             )
@@ -163,6 +169,71 @@ class Feishu(unittest.TestCase):
                     "SELECT 1 FROM devices WHERE digest LIKE 'feishu:%'"
                 ).fetchone()
             )
+
+    def test_shared_main_context(self):
+        self.login()
+        self.assertEqual(self.confirm(self.challenge()), 200)
+        self.web.post(
+            "/api/profile",
+            json={
+                "revision": 0,
+                "profile": {"background": "仅限本轮", "length": "简短"},
+            },
+        )
+
+        def web(text, refs=()):
+            result = self.web.post(
+                "/api/turn",
+                json={
+                    "question": text,
+                    "refs": refs,
+                    "facts": [],
+                    "key": str(uuid4()),
+                    "consent": True,
+                    "personal": {"revision": 1, "style": True, "background": False},
+                },
+                headers={"Accept": "application/x-ndjson"},
+            )
+            self.assertEqual(result.status_code, 200)
+            return json.loads(result.text.splitlines()[-1])["workspace"]["entries"][-1]
+
+        calls = []
+
+        def reply(data):
+            calls.append(data)
+            return "飞书回答" + str(len(calls))
+
+        first = web("旅行预算 800")
+        # A separate process only shares the database, not in-memory state.
+        bot = Binding(Store(self.store.path), "cli_test", model=reply)
+        self.assertEqual(bot.receive(self.event("还剩多少")), "飞书回答1")
+        self.assertEqual(
+            [r["text"] for r in calls[-1]["近期对话"]], ["旅行预算 800", "网页回答1"]
+        )
+        self.assertEqual(calls[-1]["本轮个人资料"], self.web_calls[0]["本轮个人资料"])
+        self.assertNotIn("仅限本轮", str(calls))
+        second = web("再扣 30")
+        self.assertEqual(first["topic"], second["topic"])
+        self.assertEqual(
+            [r["text"] for r in self.web_calls[-1]["近期对话"]],
+            ["旅行预算 800", "网页回答1", "还剩多少", "飞书回答1"],
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertIn("同一条", bot.receive(self.event("/新话题")))
+        self.assertEqual(bot.receive(self.event("/新话题 周一开会")), "飞书回答2")
+        self.assertEqual(calls[-1]["近期对话"], [])
+        self.assertEqual(calls[-1]["当前问题"], "周一开会")
+        third = web("具体几点")
+        self.assertNotEqual(first["topic"], third["topic"])
+        self.assertNotIn("预算", str(self.web_calls[-1]))
+        fourth = web("回到旅行", [first["id"]])
+        self.assertEqual(first["topic"], fourth["topic"])
+        bot.receive(self.event("接着安排"))
+        self.assertIn("再扣 30", str(calls[-1]))
+        self.assertNotIn("开会", str(calls[-1]))
+        self.store.clear()
+        bot.receive(self.event("还有记录吗"))
+        self.assertEqual(calls[-1]["近期对话"], [])
 
     def test_setup(self):
         from backend import feishu_config

@@ -30,6 +30,7 @@ type Workspace = { entries: Entry[]; facts: Fact[] };
 type Input = Partial<Media> & {
   personal?: { revision: number; style: boolean; background: boolean };
   question: string;
+  new_topic: boolean;
   refs: string[];
   facts: string[];
 };
@@ -202,7 +203,10 @@ export function Live() {
     refs: string[],
     clear: () => (() => void) | void,
     media?: Media,
-    withGoal = false,
+    {
+      withGoal = false,
+      newTopic = false,
+    }: { withGoal?: boolean; newTopic?: boolean } = {},
   ) {
     const useBackground = withGoal || background;
     const personal =
@@ -212,6 +216,7 @@ export function Live() {
     const input = {
       question,
       refs,
+      new_topic: newTopic || withGoal,
       facts: withGoal ? [] : selected,
       personal,
       ...media,
@@ -504,7 +509,7 @@ export function Live() {
                                     [],
                                     () => {},
                                     undefined,
-                                    true,
+                                    { withGoal: true },
                                   )
                                 }
                               >
@@ -735,7 +740,8 @@ export function Live() {
                     )}
                     {bot === "linked" && (
                       <p>
-                        已绑定本人飞书。私聊问题直接发送给
+                        已绑定本人飞书。两端默认接续最近完成的话题。私聊发送「/新话题
+                        问题内容」可另起话题。私聊问题直接发送给
                         Codex，回答保存在个人空间。也可以授权新设备。
                       </p>
                     )}
@@ -744,7 +750,7 @@ export function Live() {
                         <summary>绑定独立飞书机器人</summary>
                         <p>
                           私聊 X 发送“申请绑定”，在这里填写它回复的 12 位编号。
-                          绑定后，私聊问题会直接发送给远程
+                          绑定后，私聊会接续主会话，问题会直接发送给远程
                           Codex，问答保存在个人空间。该账号可以批准新设备访问你的全部个人记录。请勿使用他人转发的编号。
                         </p>
                         <input

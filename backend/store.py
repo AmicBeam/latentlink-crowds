@@ -155,7 +155,17 @@ class Store:
                 db.execute("DELETE FROM " + table)
 
     @staticmethod
-    def context(db, question, refs, facts, selection=None, media=None, device=None):
+    def context(
+        db,
+        question,
+        refs,
+        facts,
+        selection=None,
+        media=None,
+        device=None,
+        *,
+        new_topic=False,
+    ):
         refs = list(dict.fromkeys(refs))
         rows = [
             db.execute("SELECT * FROM messages WHERE id=?", (ref,)).fetchone()
@@ -165,6 +175,14 @@ class Store:
             raise Conflict("原消息已不可用，请重新选择")
         topics = {r["topic"] for r in rows}
         topic = next(iter(topics)) if len(topics) == 1 else None
+        if new_topic and refs:
+            raise Conflict("新话题不能同时接续引用，请选择一种方式")
+        if not refs and not new_topic:
+            # Both clients resolve the same last committed turn, even after restart.
+            last = db.execute(
+                "SELECT topic FROM messages ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            topic = last["topic"] if last else None
         # A cross-topic comparison only gets the selected texts.
         history = []
         if topic:
@@ -196,6 +214,10 @@ class Store:
 
             payload["本轮个人资料"] = selected(db, **selection)
         raw = json.dumps(payload, ensure_ascii=False)
+        # Drop the oldest history first, never the user's explicit selections.
+        while len(raw) > 32000 and history:
+            history.pop(0)
+            raw = json.dumps(payload, ensure_ascii=False)
         if len(raw) > 32000:
             raise Conflict("上下文过长，请减少引用或另起问题")
         if media:
@@ -205,23 +227,43 @@ class Store:
                 payload["交付格式"] = media["output"]
             raw = json.dumps([payload, media["temporary"]], ensure_ascii=False)
         epoch = db.execute("SELECT epoch FROM policy").fetchone()[0]
-        return topic, payload, digest(str(epoch) + raw), epoch
+        return topic, payload, digest(json.dumps([epoch, topic, new_topic, raw])), epoch
 
-    def preview(self, question, refs, facts, selection=None, media=None, device=None):
+    def preview(
+        self,
+        question,
+        refs,
+        facts,
+        selection=None,
+        media=None,
+        device=None,
+        *,
+        new_topic=False,
+    ):
         with self.db() as db:
             _, payload, version, _ = self.context(
-                db, question, refs, facts, selection, media, device
+                db, question, refs, facts, selection, media, device, new_topic=new_topic
             )
             return {"payload": payload, "version": version}
 
     def start(
-        self, device, key, question, refs, facts, version, selection=None, media=None
+        self,
+        device,
+        key,
+        question,
+        refs,
+        facts,
+        version,
+        selection=None,
+        media=None,
+        *,
+        new_topic=False,
     ):
         with self.db() as db:
             if not self.authenticated(db, device):
                 raise Conflict("请重新绑定设备")
             topic, payload, current, epoch = self.context(
-                db, question, refs, facts, selection, media, device
+                db, question, refs, facts, selection, media, device, new_topic=new_topic
             )
             # Direct sends resolve the selected context once in this transaction.
             # Older clients may pin a revision returned by /api/preview.
@@ -234,6 +276,14 @@ class Store:
             )
             if db.execute("SELECT 1 FROM requests WHERE id=?", (key,)).fetchone():
                 raise Conflict("这次请求已经提交，请刷新查看结果")
+            if (
+                not refs
+                and not new_topic
+                and db.execute(
+                    "SELECT 1 FROM requests WHERE state='running'"
+                ).fetchone()
+            ):
+                raise Conflict("主会话正在回答，请等回复完成后再发，或另起新话题")
             if (
                 topic
                 and db.execute(

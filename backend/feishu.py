@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Event, Thread
 from uuid import uuid4
 
-from . import feishu_config
+from . import feishu_config, profile
 from .store import Conflict, Store, digest
 
 
@@ -106,12 +106,22 @@ class Binding:
                 or text in ("申请绑定", "帮助")
                 or not self.model
             ):
-                return "已绑定。私聊问题直接交给远程 Codex，成功后问答保存在 X。仅在核对本人浏览器后发送“授权我的设备 设备编号”。"
+                return "已绑定。私聊问题直接交给远程 Codex，默认接续网页与飞书最近完成的话题。发送「/新话题 问题内容」可另起话题。仅在核对本人浏览器后发送“授权我的设备 设备编号”。"
             if text == "取消" or re.fullmatch(r"确认发送\s+[0-9a-fA-F]{6}", text):
                 return "现在直接发送问题即可，无需确认编号。"
             if not text or len(text) > 2000:
                 return "每次请发送 1 至 2000 字。图片、文件和引用请使用 X 网页。"
-            question = text
+            command, *rest = text.split(maxsplit=1)
+            new_topic = command in ("/新话题", "/new")
+            if new_topic and not rest:
+                return "请把新问题写在同一条消息中，例如「/新话题 制定旅行计划」。"
+            question = rest[0] if new_topic else text
+            info = profile.read(db)
+            selection = (
+                {"revision": info["revision"], "style": True, "background": False}
+                if info["profile"]
+                else None
+            )
             # This non-cookie ID cannot authenticate an HTTP client. It is revoked on unlink.
             device = "feishu:" + str(uuid4())
             db.execute(
@@ -122,7 +132,7 @@ class Binding:
         try:
             key = str(uuid4())
             topic, payload, epoch = self.store.start(
-                device, key, question, [], [], None
+                device, key, question, [], [], None, selection, new_topic=new_topic
             )
             try:
                 answer = self.model(payload)

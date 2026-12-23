@@ -36,6 +36,7 @@ export type Remote = {
     refs: string[],
     clear: () => (() => void) | void,
     media: Media,
+    options: { newTopic: boolean },
   ) => void;
   remember: (entry: Entry) => void;
   busy: boolean;
@@ -57,6 +58,7 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
   const files = useFiles();
   const [draft, write] = useState("");
   const canSend = !!draft.trim() || files.items.length > 0;
+  const [newTopic, setNewTopic] = useState(false);
   const [refs, link] = useState<string[]>([]);
   const [query, search] = useState("");
   const [topic, focusTopic] = useState<string>();
@@ -111,6 +113,7 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
     dialog.current?.showModal();
   }
   function insert(id: string) {
+    setNewTopic(false);
     if (!refs.includes(id)) link([...refs, id]);
     dialog.current?.close();
     field.current?.focus();
@@ -292,15 +295,18 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
               refs,
               () => {
                 files.clear();
+                setNewTopic(false);
                 const sent = draft;
                 link([]);
                 write("");
                 return () => {
+                  setNewTopic(newTopic);
                   write(sent);
                   link(refs);
                 };
               },
               files.media,
+              { newTopic },
             );
             return;
           }
@@ -335,7 +341,11 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
           placeholder={
             pending
               ? "可以先写下一条，回复完成后再发送…"
-              : "写下问题，或引用之前的话题…"
+              : remote && newTopic
+                ? "新话题，不带入之前的对话…"
+                : remote && !refs.length && entries.length
+                  ? "接着聊，或引用其他话题…"
+                  : "写下问题，或引用之前的话题…"
           }
         />
         <div className="composeActions">
@@ -343,6 +353,20 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
             <History size={17} />
             话题列表
           </button>
+          {remote && !refs.length && (
+            <button
+              className="newTopic"
+              type="button"
+              aria-pressed={newTopic}
+              title="本次不带入之前的对话，发送后接续新话题"
+              onClick={() => {
+                setNewTopic((v) => !v);
+                field.current?.focus();
+              }}
+            >
+              {newTopic && <Check size={14} />}新话题
+            </button>
+          )}
           <button
             type="submit"
             disabled={!canSend || missing || remote?.busy || files.loading}
@@ -362,7 +386,7 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
         {missing
           ? "请先移除已失效的引用。"
           : remote
-            ? "引用同一话题时接续最近 8 条消息。点附件旁的 ＋ 可再次附加原件。"
+            ? "默认接续最近完成的话题，最多带入 8 条消息。可引用旧话题或另起新话题。"
             : "仅记录在本机，尚未接入 AI。请使用测试内容。"}
       </p>
       <dialog ref={dialog} aria-labelledby="refTitle" className="refDialog">

@@ -84,7 +84,7 @@ with s.db() as db:
 for i in range(28):
  text=["整理本周的工作计划","下次旅行的准备清单","个人助手的交互设计","不同方案之间如何取舍？"][i%4]+" · "+str(i)
  key=str(uuid.uuid4())
- topic,_,ep=s.start(d,key,text,[],[],s.preview(text,[],[])["version"])
+ topic,_,ep=s.start(d,key,text,[],[],None,new_topic=True)
  s.finish(d,key,topic,ep,text,[],"### 比较思路\\n\\n- **场景** 先确定需要解决的问题。\\n- **限制** 记录影响最终选择的条件。")
  if i<9:
   s.remember(s.read()["entries"][-2]["id"],text,0)
@@ -96,6 +96,7 @@ for i in range(28):
   await page.locator(".railList button").first().waitFor();
   const input = page.getByLabel("主会话输入");
   await input.fill("主会话草稿");
+  await click("新话题");
   await page.getByLabel("查找话题或内容").fill("交互设计");
   await page.locator(".railList button").first().click();
   await click("插入引用");
@@ -149,8 +150,29 @@ for i in range(28):
   const turn = requests[0].postDataJSON();
   assert.equal(turn.question, "主会话草稿");
   assert.equal(turn.refs.length, 1);
+  assert.equal(turn.new_topic, false);
   assert.equal(turn.facts.length, 1);
   assert.equal(await page.locator("dialog[open]").count(), 0);
+  const sendText = async (text, n) => {
+    await input.fill(text);
+    await click("发送");
+    await page.locator(".turn:not(.pending)").nth(n).waitFor();
+    const { entries } = await (
+      await page.request.get(base + "/api/workspace")
+    ).json();
+    return entries.at(-1).topic;
+  };
+  const continued = await sendText("继续上一个问题", 59);
+  const old = await (await page.request.get(base + "/api/workspace")).json();
+  assert.equal(continued, old.entries[57].topic);
+  await click("新话题");
+  const next = await sendText("全新的问题", 61);
+  assert.notEqual(continued, next);
+  assert.equal(await sendText("接续新问题", 63), next);
+  assert.deepEqual(
+    requests.map((r) => r.postDataJSON().new_topic),
+    [false, false, true, false],
+  );
   let configured = false;
   await page.route("**/api/status", (route) =>
     route.fulfill({

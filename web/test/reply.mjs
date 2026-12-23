@@ -124,6 +124,13 @@ try {
   await snapshot("complete");
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
+    await click("新话题");
+    assert.ok(
+      await page
+        .locator(".composeActions")
+        .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+    );
+    await click("新话题");
     assert.equal(
       await reply.evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
       true,
