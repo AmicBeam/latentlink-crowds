@@ -62,6 +62,8 @@ python3 checks/sequence.py
 
 欢迎从一个小例子开始，描述 X 在什么情况下应该改变判断或保持沉默。请写明输入、期望行为和禁止行为。只提交合成样例，个人消息、凭据、日志和数据库请留在仓库之外。
 
+提交 PR 前请阅读[贡献指南](CONTRIBUTING.zh-CN.md)和[个人贡献者许可协议](CLA.zh-CN.md)。贡献者保留所有权，并允许项目所有者将贡献用于商业用途和再许可。每个版本只需在 PR 下新发评论签署一次，[签署回执](https://github.com/AmicBeam/latentlink-crowds/issues/1)会公开保存。参与讨论、报告问题无需签署。
+
 ## 许可证
 
 本仓库的原创代码、文档和示例采用 [PolyForm Noncommercial License 1.0.0](LICENSE)。你可以按照许可条款将它们用于非商业目的，也可以为此修改它们。分发副本时，请附上许可证全文或其网址，并保留下方的版权声明。
