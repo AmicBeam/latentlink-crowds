@@ -1,0 +1,245 @@
+"""Single-owner demo. Persist messages separately from user-confirmed facts."""
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+
+class Conflict(Exception):
+    pass
+
+
+class Store:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with self.db() as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS devices(
+                digest TEXT PRIMARY KEY, code TEXT UNIQUE, approved INTEGER, expires INTEGER);
+            CREATE TABLE IF NOT EXISTS messages(
+                seq INTEGER PRIMARY KEY, id TEXT UNIQUE, topic TEXT, role TEXT,
+                text TEXT, refs TEXT, created INTEGER);
+            CREATE INDEX IF NOT EXISTS by_topic ON messages(topic,seq);
+            CREATE TABLE IF NOT EXISTS facts(
+                id TEXT, revision INTEGER, source TEXT REFERENCES messages(id),
+                text TEXT, created INTEGER, PRIMARY KEY(id,revision));
+            CREATE TABLE IF NOT EXISTS requests(
+                id TEXT PRIMARY KEY, topic TEXT, state TEXT, created INTEGER, device TEXT);
+            CREATE TABLE IF NOT EXISTS policy(epoch INTEGER NOT NULL);
+            INSERT INTO policy SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM policy);
+            """)
+
+    @contextmanager
+    def db(self):
+        connection = sqlite3.connect(self.path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA secure_delete = ON")
+            connection.execute("BEGIN IMMEDIATE")
+            yield connection
+            connection.commit()
+        finally:
+            connection.close()
+
+    def pair(self):
+        token = secrets.token_urlsafe(32)
+        code = secrets.token_hex(5).upper()
+        with self.db() as db:
+            db.execute("DELETE FROM devices WHERE expires<=?", (time.time(),))
+            if (
+                db.execute("SELECT count(*) FROM devices WHERE approved=0").fetchone()[
+                    0
+                ]
+                >= 100
+            ):
+                raise Conflict("待确认设备过多，请稍后再试")
+            db.execute(
+                "INSERT INTO devices VALUES (?,?,0,?)",
+                (digest(token), code, int(time.time()) + 600),
+            )
+        return token, code
+
+    def approve(self, code):
+        with self.db() as db:
+            now = int(time.time())
+            row = db.execute(
+                "UPDATE devices SET approved=1,code=NULL,expires=? "
+                "WHERE approved=0 AND code=? AND expires>?",
+                (now + 7 * 86400, code.upper(), now),
+            )
+            if row.rowcount != 1:
+                raise Conflict("设备编号不存在或已失效")
+
+    @staticmethod
+    def authenticated(db, device):
+        return bool(
+            db.execute(
+                "SELECT 1 FROM devices WHERE digest=? AND approved=1 AND expires>?",
+                (device, time.time()),
+            ).fetchone()
+        )
+
+    def authorized(self, device):
+        with self.db() as db:
+            return self.authenticated(db, device)
+
+    def logout(self, device):
+        with self.db() as db:
+            db.execute("DELETE FROM devices WHERE digest=?", (device,))
+
+    def read(self):
+        with self.db() as db:
+            entries = [
+                {**dict(r), "refs": json.loads(r["refs"])}
+                for r in db.execute("SELECT * FROM messages ORDER BY seq")
+            ]
+            facts = [
+                dict(r)
+                for r in db.execute("SELECT * FROM facts ORDER BY created,revision")
+            ]
+            return {"entries": entries, "facts": facts}
+
+    def remember(self, source, text, revision):
+        with self.db() as db:
+            if not db.execute(
+                "SELECT id FROM messages WHERE id=? AND role='user'", (source,)
+            ).fetchone():
+                raise Conflict("只能根据自己的消息确认记忆")
+            current = db.execute(
+                "SELECT coalesce(max(revision),0) FROM facts WHERE id=?", (source,)
+            ).fetchone()[0]
+            if current != revision:
+                raise Conflict("另一端已更正，请刷新后再试")
+            db.execute(
+                "INSERT INTO facts VALUES (?,?,?,?,?)",
+                (source, current + 1, source, text, int(time.time())),
+            )
+            db.execute("UPDATE policy SET epoch=epoch+1")
+
+    def clear(self):
+        with self.db() as db:
+            db.execute("UPDATE policy SET epoch=epoch+1")
+            for table in ("facts", "messages", "requests"):
+                db.execute("DELETE FROM " + table)
+
+    @staticmethod
+    def context(db, question, refs, facts):
+        refs = list(dict.fromkeys(refs))
+        rows = [
+            db.execute("SELECT * FROM messages WHERE id=?", (ref,)).fetchone()
+            for ref in refs
+        ]
+        if None in rows:
+            raise Conflict("原消息已不可用，请重新选择")
+        topics = {r["topic"] for r in rows}
+        topic = next(iter(topics)) if len(topics) == 1 else None
+        # A cross-topic comparison only gets the selected texts.
+        history = []
+        if topic:
+            recent = db.execute(
+                "SELECT * FROM messages WHERE topic=? ORDER BY seq DESC LIMIT 8",
+                (topic,),
+            ).fetchall()
+            history = [
+                {"role": r["role"], "text": r["text"]}
+                for r in reversed(recent)
+                if r["id"] not in refs
+            ]
+        current = []
+        for fid in dict.fromkeys(facts):
+            fact = db.execute(
+                "SELECT * FROM facts WHERE id=? ORDER BY revision DESC LIMIT 1", (fid,)
+            ).fetchone()
+            if not fact:
+                raise Conflict("记忆已失效，请刷新")
+            current.append(fact["text"])
+        payload = {
+            "近期对话": history,
+            "明确引用": [{"role": r["role"], "text": r["text"]} for r in rows],
+            "已确认的当前记忆": current,
+            "当前问题": question,
+        }
+        raw = json.dumps(payload, ensure_ascii=False)
+        if len(raw) > 32000:
+            raise Conflict("上下文过长，请减少引用或另起问题")
+        epoch = db.execute("SELECT epoch FROM policy").fetchone()[0]
+        return topic, payload, digest(str(epoch) + raw), epoch
+
+    def preview(self, question, refs, facts):
+        with self.db() as db:
+            _, payload, version, _ = self.context(db, question, refs, facts)
+            return {"payload": payload, "version": version}
+
+    def start(self, device, key, question, refs, facts, version):
+        with self.db() as db:
+            if not self.authenticated(db, device):
+                raise Conflict("请重新绑定设备")
+            topic, payload, current, epoch = self.context(db, question, refs, facts)
+            if current != version:
+                raise Conflict("上下文发生变化，请重新预览")
+            now = int(time.time())
+            db.execute(
+                "UPDATE requests SET state='interrupted' WHERE state='running' AND created<?",
+                (now - 150,),
+            )
+            if db.execute("SELECT 1 FROM requests WHERE id=?", (key,)).fetchone():
+                raise Conflict("这次请求已经提交，请刷新查看结果")
+            if (
+                topic
+                and db.execute(
+                    "SELECT 1 FROM requests WHERE topic=? AND state='running'", (topic,)
+                ).fetchone()
+            ):
+                raise Conflict("这个话题正在回答中")
+            if (
+                db.execute(
+                    "SELECT count(*) FROM requests WHERE state='running'"
+                ).fetchone()[0]
+                >= 2
+            ):
+                raise Conflict("有两个回答正在生成，请稍后再试")
+            topic = topic or str(uuid.uuid4())
+            db.execute(
+                "INSERT INTO requests VALUES (?,?,'running',?,?)",
+                (key, topic, now, device),
+            )
+            return topic, payload, epoch
+
+    def finish(self, device, key, topic, epoch, question, refs, answer):
+        with self.db() as db:
+            current = db.execute("SELECT epoch FROM policy").fetchone()[0]
+            valid = bool(answer) and epoch == current and self.authenticated(db, device)
+            change = db.execute(
+                "UPDATE requests SET state=? WHERE id=? AND topic=? AND device=? "
+                "AND state='running'",
+                ("done" if valid else "discarded", key, topic, device),
+            )
+            if change.rowcount != 1 or not valid:
+                return False
+            for role, text, links in [
+                ("user", question, refs),
+                ("assistant", answer, []),
+            ]:
+                db.execute(
+                    "INSERT INTO messages(id,topic,role,text,refs,created) VALUES(?,?,?,?,?,?)",
+                    (
+                        str(uuid.uuid4()),
+                        topic,
+                        role,
+                        text,
+                        json.dumps(links),
+                        int(time.time()),
+                    ),
+                )
+            return True
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()

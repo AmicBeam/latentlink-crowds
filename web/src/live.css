@@ -1,0 +1,90 @@
+.liveLink,
+.live header a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sea);
+  text-decoration: none;
+}
+.liveLink {
+  background: #d2f5e8;
+  border-radius: 16px;
+  padding: 10px 16px;
+  margin-bottom: 18px;
+}
+.live .gate {
+  max-width: 550px;
+  margin: 4vh auto;
+  padding: clamp(20px, 5vw, 42px);
+}
+.gate h1 {
+  margin: 10px 0 16px;
+}
+.pair {
+  display: block;
+  font-size: clamp(22px, 5vw, 32px);
+  letter-spacing: 0.12em;
+  margin: 13px 0;
+  font-family: monospace;
+}
+.live .label button {
+  margin-left: auto;
+}
+.live .turnLabel button:first-of-type {
+  margin-left: auto;
+  margin-right: 12px;
+}
+.live .turn.assistant {
+  background: #e3f7ef;
+  border-color: #beeadc;
+}
+.live .turn.assistant .turnLabel {
+  color: #15594e;
+}
+.live button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.live .payload {
+  max-height: 40dvh;
+  overflow: auto;
+  margin-bottom: 16px;
+  padding: 15px;
+  background: #f7f8f4;
+  border-radius: 14px;
+}
+.live p,
+.live label span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.live summary {
+  font-size: 14px;
+  cursor: pointer;
+  color: var(--sea);
+  padding: 7px 0;
+}
+.live details p,
+.live dialog p {
+  font-size: 14px;
+}
+.live textarea + .solid,
+.live .clear,
+.live [role="alert"] {
+  margin: 16px 0;
+}
+.live .clear {
+  color: #94412e;
+}
+.live .box label {
+  align-items: flex-start;
+  margin-top: 0;
+}
+.live label input {
+  flex-shrink: 0;
+}
+.live .timeline {
+  max-height: 46dvh;
+}

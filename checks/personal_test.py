@@ -1,0 +1,148 @@
+"""Offline tests against a fresh SQLite database and a deterministic responder."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from backend.server import create_app
+from backend.store import Conflict, Store
+
+
+class Personal(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "test.sqlite"
+        self.db = Store(path)
+        self.origin = "https://x.test"
+        self.sent = []
+
+        def model(payload):
+            self.sent.append(payload)
+            return "回答" + str(len(self.sent))
+
+        self.client = TestClient(
+            create_app(path, self.origin, model),
+            base_url=self.origin,
+            headers={"Origin": self.origin},
+        )
+        self.addCleanup(self.client.close)
+
+    def post(self, path, **body):
+        return self.client.post("/api/" + path, json=body)
+
+    def login(self):
+        response = self.post("pair")
+        code = response.json()["code"]
+        self.assertIn("HttpOnly", response.headers["set-cookie"])
+        self.assertIn("Secure", response.headers["set-cookie"])
+        self.assertFalse(self.client.get("/api/status").json()["authorized"])
+        self.db.approve(code)
+        with self.assertRaises(Conflict):
+            self.db.approve(code)
+        self.assertTrue(self.client.get("/api/status").json()["authorized"])
+
+    def plan(self, question, refs=(), facts=()):
+        fields = {"question": question, "refs": refs, "facts": facts}
+        preview = self.post("preview", **fields).json()
+        return dict(
+            **fields, consent=True, key=str(uuid4()), version=preview["version"]
+        )
+
+    def send(self, question, refs=(), facts=()):
+        response = self.post("turn", **self.plan(question, refs, facts))
+        self.assertEqual(response.status_code, 200)
+        return response.json()["entries"][-2:]
+
+    def test_owner_origin_and_logout(self):
+        self.assertEqual(self.client.get("/api/workspace").status_code, 401)
+        self.assertEqual(self.post("clear").status_code, 401)
+        self.assertEqual(
+            self.client.post(
+                "/api/pair", json={}, headers={"Origin": "https://other.test"}
+            ).status_code,
+            403,
+        )
+        self.login()
+        self.assertEqual(
+            self.client.get("/api/workspace").headers["cache-control"], "no-store"
+        )
+        self.post("logout")
+        self.assertEqual(self.client.get("/api/workspace").status_code, 401)
+
+    def test_parallel_topics_and_comparison(self):
+        self.login()
+        a, b = self.send("工作")
+        c, d = self.send("娱乐")
+        e, _f = self.send("工作第二项", [b["id"]])
+        self.assertEqual(a["topic"], e["topic"])
+        self.assertNotIn("娱乐", str(self.sent[-1]))
+        g, h = self.send("比较", [a["id"], d["id"]])
+        self.assertNotIn(g["topic"], [a["topic"], c["topic"]])
+        self.assertEqual(self.sent[-1]["近期对话"], [])
+        self.assertEqual(
+            [r["text"] for r in self.sent[-1]["明确引用"]], ["工作", "回答2"]
+        )
+        self.assertEqual(Store(self.db.path).read()["entries"][-1]["id"], h["id"])
+
+    def test_manual_revision_and_stale_preview(self):
+        self.login()
+        a, b = self.send("旧预算")
+        self.assertEqual(
+            self.post(
+                "memory", source=b["id"], text="模型猜测", revision=0
+            ).status_code,
+            409,
+        )
+        self.post("memory", source=a["id"], text="260", revision=0)
+        stale = self.plan("预算", facts=[a["id"]])
+        self.post("memory", source=a["id"], text="380", revision=1)
+        self.assertEqual(self.post("turn", **stale).status_code, 409)
+        self.assertEqual(
+            self.post("memory", source=a["id"], text="410", revision=1).status_code, 409
+        )
+        self.send("预算", facts=[a["id"]])
+        self.assertEqual(self.sent[-1]["已确认的当前记忆"], ["380"])
+        self.send("别的话题")
+        self.assertEqual(self.sent[-1]["已确认的当前记忆"], [])
+
+    def test_duplicates_missing_consent_and_unknown_refs(self):
+        self.login()
+        fields = self.plan("一次")
+        self.assertEqual(
+            self.post("turn", **{**fields, "consent": False}).status_code, 403
+        )
+        self.assertEqual(self.post("turn", **fields).status_code, 200)
+        self.assertEqual(self.post("turn", **fields).status_code, 409)
+        self.assertEqual(
+            self.post(
+                "preview", question="丢失", refs=[str(uuid4())], facts=[]
+            ).status_code,
+            409,
+        )
+        self.assertEqual(len(self.sent), 1)
+
+    def test_clear_rejects_late_reply(self):
+        self.login()
+        a, _ = self.send("工作")
+        self.post("memory", source=a["id"], text="取消", revision=0)
+        fields = self.plan("继续", [a["id"]])
+        from backend.store import digest
+
+        device = digest(self.client.cookies["__Host-llx"])
+        key = fields["key"]
+        topic, _, epoch = self.db.start(
+            device, key, "继续", [a["id"]], [], fields["version"]
+        )
+        self.post("clear")
+        self.assertFalse(
+            self.db.finish(device, key, topic, epoch, "继续", [a["id"]], "迟到")
+        )
+        self.assertEqual(self.db.read(), {"entries": [], "facts": []})
+
+
+if __name__ == "__main__":
+    unittest.main()

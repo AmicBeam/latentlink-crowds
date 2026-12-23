@@ -10,6 +10,8 @@ export type Entry = {
   text: string;
   refs: string[];
   label?: string;
+  role?: "user" | "assistant";
+  created?: number;
 };
 
 export function appendEntry(

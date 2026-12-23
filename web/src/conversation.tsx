@@ -7,13 +7,19 @@ function titleOf(text: string) {
   return first.slice(0, 16).join("") + (first.length > 16 ? "…" : "");
 }
 
+export type Remote = {
+  prepare: (question: string, refs: string[], clear: () => void) => void;
+  remember: (entry: Entry) => void;
+  busy: boolean;
+};
 type Props = {
+  remote?: Remote;
   visible: boolean;
   entries: Entry[];
   save: (entries: Entry[]) => void;
 };
 
-export function Conversation({ visible, entries, save }: Props) {
+export function Conversation({ visible, entries, save, remote }: Props) {
   const [draft, write] = useState("");
   const [refs, link] = useState<string[]>([]);
   const [query, search] = useState("");
@@ -105,9 +111,21 @@ export function Conversation({ visible, entries, save }: Props) {
           </div>
         )}
         {entries.map((entry) => (
-          <section className="turn" key={entry.id}>
+          <section className={"turn " + (entry.role || "")} key={entry.id}>
             <div className="turnLabel">
-              <span>{entry.label || "本机记录"}</span>
+              <span>
+                {entry.role === "assistant"
+                  ? "X　"
+                  : entry.role === "user"
+                    ? "我　"
+                    : ""}
+                {entry.label || "本机记录"}
+              </span>
+              {remote && entry.role === "user" && (
+                <button type="button" onClick={() => remote.remember(entry)}>
+                  记忆
+                </button>
+              )}
               <button
                 onClick={() => insert(entry.id)}
                 disabled={refs.includes(entry.id)}
@@ -125,7 +143,14 @@ export function Conversation({ visible, entries, save }: Props) {
         className="compose"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!draft.trim() || missing) return;
+          if (!draft.trim() || missing || remote?.busy) return;
+          if (remote) {
+            remote.prepare(draft.trim(), refs, () => {
+              link([]);
+              write("");
+            });
+            return;
+          }
           save(appendEntry(entries, draft.trim(), refs, crypto.randomUUID()));
           link([]);
           write("");
@@ -146,15 +171,21 @@ export function Conversation({ visible, entries, save }: Props) {
             <History size={17} />
             话题列表
           </button>
-          <button type="submit" disabled={!draft.trim() || missing}>
-            本地发送 <ArrowUp size={17} />
+          <button
+            type="submit"
+            disabled={!draft.trim() || missing || remote?.busy}
+          >
+            {remote ? (remote.busy ? "处理中" : "预览发送") : "本地发送"}{" "}
+            <ArrowUp size={17} />
           </button>
         </div>
       </form>
       <p className="chatNote">
         {missing
           ? "请先移除已失效的引用。"
-          : "仅记录在本机，尚未接入 AI。请使用测试内容。"}
+          : remote
+            ? "不引用时开启新话题，引用同一话题时接续最近 8 条消息。"
+            : "仅记录在本机，尚未接入 AI。请使用测试内容。"}
       </p>
       <dialog ref={dialog} aria-labelledby="refTitle" className="refDialog">
         <button

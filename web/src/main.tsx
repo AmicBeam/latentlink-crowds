@@ -30,6 +30,7 @@ import {
   type Link,
   type Workspace,
 } from "./model";
+import { Live } from "./live";
 import { Conversation } from "./conversation";
 import "./style.css";
 import "./conversation.css";
@@ -59,6 +60,18 @@ function Tags({ item }: { item: Item }) {
 }
 function App() {
   const [w, setW] = useState(initial);
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (location.protocol === "file:") return;
+    fetch("/api/status", { cache: "no-store" })
+      .then(
+        (r) =>
+          r.ok &&
+          r.headers.get("content-type")?.includes("application/json") &&
+          setAvailable(true),
+      )
+      .catch(() => setAvailable(false));
+  }, []);
   const [tab, go] = useState<Tab>("发现");
   const [panel, setPanel] = useState<
     "setup" | "goal" | "note" | "detail" | "reset" | null
@@ -155,6 +168,11 @@ function App() {
         </div>
       </header>
       <main>
+        {available && (
+          <a className="liveLink" href="#try">
+            进入 X 个人试用 <ArrowUpRight size={15} />
+          </a>
+        )}
         <div className="label">
           <i />
           {w.sample ? "示例空间 · 合成材料" : "个人空间 · 仅本机"}
@@ -522,7 +540,14 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+window.addEventListener("hashchange", () => location.reload());
+createRoot(document.getElementById("root")!).render(
+  location.hash === "#try" && location.protocol !== "file:" ? (
+    <Live />
+  ) : (
+    <App />
+  ),
+);
 
 if (
   import.meta.env.PROD &&

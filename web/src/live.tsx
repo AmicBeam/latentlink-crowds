@@ -1,0 +1,386 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
+import { Conversation } from "./conversation";
+import type { Entry } from "./model";
+import "./live.css";
+
+type Fact = {
+  id: string;
+  source: string;
+  text: string;
+  revision: number;
+  created: number;
+};
+type Workspace = { entries: Entry[]; facts: Fact[] };
+type Input = { question: string; refs: string[]; facts: string[] };
+type Plan = {
+  payload: {
+    近期对话: { role: string; text: string }[];
+    明确引用: { role: string; text: string }[];
+    已确认的当前记忆: string[];
+    当前问题: string;
+  };
+  version: string;
+  input: Input;
+  key: string;
+  clear: () => void;
+};
+type Edit = { source: Entry; text: string; revision: number };
+
+async function api<T>(name: string, data?: unknown): Promise<T> {
+  const response = await fetch(
+    "/api/" + name,
+    data === undefined
+      ? { cache: "no-store" }
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+  );
+  if (response.status === 401) location.reload();
+  if (!response.headers.get("content-type")?.includes("application/json"))
+    throw Error("无法连接个人服务，请稍后再试。");
+  const result = await response.json();
+  if (!response.ok) throw Error(result.detail || "请求失败，请重试");
+  return result;
+}
+const time = (n: number) =>
+  new Date(n * 1000).toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+export function Live() {
+  const [space, setSpace] = useState<Workspace>();
+  const [selected, choose] = useState<string[]>([]);
+  const [code, pair] = useState("");
+  const [busy, wait] = useState(false);
+  const [error, report] = useState("");
+  const [plan, setPlan] = useState<Plan>();
+  const [edit, setEdit] = useState<Edit>();
+  const dlg = useRef<HTMLDialogElement>(null);
+  const current = new Map(space?.facts.map((m) => [m.id, m]));
+  const entries =
+    space?.entries.map((m) => ({ ...m, label: time(m.created!) })) || [];
+  const locked = useRef(false);
+  async function perform(work: () => Promise<void>) {
+    if (locked.current) return;
+    locked.current = true;
+    wait(true);
+    report("");
+    try {
+      await work();
+    } catch (e) {
+      report(e instanceof Error ? e.message : "连接中断，请刷新查看。");
+    } finally {
+      wait(false);
+      locked.current = false;
+    }
+  }
+  function replace(next: Workspace) {
+    setSpace(next);
+    choose((ids) => ids.filter((id) => next.facts.some((f) => f.id === id)));
+  }
+  async function reload() {
+    const status = await api<{ authorized: boolean }>("status");
+    if (status.authorized) {
+      replace(await api<Workspace>("workspace"));
+      pair("");
+    } else setSpace(undefined);
+  }
+  useEffect(() => {
+    void perform(reload);
+  }, []);
+  useEffect(() => {
+    if (!code || space) return;
+    const poll = setInterval(() => void perform(reload), 5000);
+    return () => clearInterval(poll);
+  }, [code, space]);
+  useEffect(() => {
+    if (plan || edit) dlg.current?.showModal();
+    else dlg.current?.close();
+  }, [plan, !!edit]);
+  function close() {
+    if (!busy) {
+      setPlan(undefined);
+      setEdit(undefined);
+      report("");
+    }
+  }
+  function remember(source: Entry) {
+    const m = current.get(source.id);
+    setEdit({
+      source,
+      text: m?.text ?? source.text,
+      revision: m?.revision ?? 0,
+    });
+  }
+  function prepare(question: string, refs: string[], clear: () => void) {
+    const input = { question, refs, facts: selected };
+    void perform(async () => {
+      const preview = await api<Pick<Plan, "payload" | "version">>(
+        "preview",
+        input,
+      );
+      setPlan({ ...preview, input, key: crypto.randomUUID(), clear });
+    });
+  }
+  const warning = error && <p role="alert">{error}</p>;
+  return (
+    <div className="live">
+      <header>
+        <div className="bar">
+          <div className="brand">
+            <img src="./mark.svg" alt="" />
+            LatentLink <small>CROWDS</small>
+          </div>
+          <a href="./">
+            <ArrowLeft size={16} />
+            本地示例
+          </a>
+        </div>
+      </header>
+      <main>
+        {!space ? (
+          <section className="box gate">
+            <LockKeyhole size={32} />
+            <h1>连接个人空间</h1>
+            <p>
+              只有获准设备能读取对话和使用
+              Codex。此处的示例与本地记录不会自动导入。
+            </p>
+            {code ? (
+              <>
+                <h3>本次设备编号</h3>
+                <strong className="pair">{code}</strong>
+                <p>
+                  在你与 Codex 的原飞书私聊中发送“授权我的设备 {code}
+                  ”。编号有效期 10
+                  分钟，批准后此页面自动连接。请只确认自己正在使用的设备。
+                </p>
+              </>
+            ) : (
+              <p>生成编号后，回到原会话批准这台设备。授权持续 7 天。</p>
+            )}
+            <button
+              className="solid"
+              disabled={busy}
+              onClick={() =>
+                perform(async () =>
+                  pair((await api<{ code: string }>("pair", {})).code),
+                )
+              }
+            >
+              {code ? "重新生成编号" : "生成设备编号"}
+            </button>
+            {warning}
+          </section>
+        ) : (
+          <>
+            <div className="label">
+              <i />X 个人试用 · Codex{" "}
+              <button onClick={() => perform(reload)} disabled={busy}>
+                <RefreshCw size={14} />
+                刷新
+              </button>
+            </div>
+            <div className="heading">
+              <h1>主会话</h1>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  perform(async () => {
+                    await api("logout", {});
+                    location.reload();
+                  })
+                }
+              >
+                此设备退出
+              </button>
+            </div>
+            {!plan && !edit && warning}
+            <Conversation
+              visible
+              entries={entries}
+              save={() => {}}
+              remote={{ remember, prepare, busy }}
+            />
+            <div className="sub">
+              <h3>已确认的记忆</h3>
+              <small>本次选中 {selected.length} 条</small>
+            </div>
+            {!current.size && (
+              <p>
+                点击自己消息旁的「记忆」确认一条记录。下次提问前可勾选带入，也可以随时更正。
+              </p>
+            )}
+            {[...current.values()].map((m) => (
+              <section key={m.id} className="box">
+                <label className="inline">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(m.id)}
+                    disabled={busy}
+                    onChange={(e) =>
+                      choose(
+                        e.target.checked
+                          ? [...selected, m.id]
+                          : selected.filter((i) => i !== m.id),
+                      )
+                    }
+                  />
+                  <span>{m.text}</span>
+                </label>
+                <details>
+                  <summary>查看原文与修订记录</summary>
+                  <p>{entries.find((e) => e.id === m.source)?.text}</p>
+                  {space.facts
+                    .filter((f) => f.id === m.id)
+                    .map((f) => (
+                      <p key={f.revision}>
+                        第 {f.revision} 版 · {time(f.created)}　{f.text}
+                      </p>
+                    ))}
+                </details>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    remember(entries.find((e) => e.id === m.source)!)
+                  }
+                >
+                  更正记忆
+                </button>
+              </section>
+            ))}
+            <button
+              className="clear"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  confirm(
+                    "清空此个人空间全部对话与记忆？所有绑定设备均受影响。已发往模型的内容无法收回。",
+                  )
+                )
+                  void perform(async () => {
+                    await api("clear", {});
+                    location.reload();
+                  });
+              }}
+            >
+              清空个人空间记录
+            </button>
+            <dialog
+              ref={dlg}
+              aria-labelledby="liveTitle"
+              onCancel={(e) => {
+                e.preventDefault();
+                close();
+              }}
+            >
+              <button
+                className="close"
+                disabled={busy}
+                aria-label="关闭预览"
+                onClick={close}
+              >
+                <X size={18} />
+              </button>
+              {plan && (
+                <>
+                  <h2 id="liveTitle">确认本次发送内容</h2>
+                  <p>
+                    以下内容将交给远程 Codex 处理。成功后问答会保存在 X
+                    服务器，直到你清空。请勿输入密钥或敏感资料。
+                  </p>
+                  <div className="payload">
+                    <h4>当前问题</h4>
+                    <p>{plan.input.question}</p>
+                    {(
+                      ["明确引用", "近期对话", "已确认的当前记忆"] as const
+                    ).map((key) => (
+                      <details key={key} open={!!plan.payload[key].length}>
+                        <summary>
+                          {key} · {plan.payload[key].length}
+                        </summary>
+                        {plan.payload[key].map((m, i) => (
+                          <p key={i}>
+                            {typeof m === "string"
+                              ? m
+                              : (m.role === "user" ? "我　" : "X　") + m.text}
+                          </p>
+                        ))}
+                      </details>
+                    ))}
+                  </div>
+                  {warning}
+                  <button
+                    className="solid"
+                    disabled={busy || !!error}
+                    onClick={() =>
+                      perform(async () => {
+                        replace(
+                          await api<Workspace>("turn", {
+                            ...plan.input,
+                            key: plan.key,
+                            version: plan.version,
+                            consent: true,
+                          }),
+                        );
+                        plan.clear();
+                        choose([]);
+                        setPlan(undefined);
+                      })
+                    }
+                  >
+                    {busy ? "X 正在思考…" : "允许本次推理并保存"}
+                  </button>
+                </>
+              )}
+              {edit && (
+                <>
+                  <h2 id="liveTitle">
+                    {edit.revision ? "更正记忆" : "确认记忆"}
+                  </h2>
+                  <p>
+                    原消息和修订历史保留在服务器。新版本取代旧版本，只有勾选后才会作为记忆发给模型。
+                  </p>
+                  <textarea
+                    aria-label="记忆内容"
+                    rows={5}
+                    value={edit.text}
+                    disabled={busy}
+                    maxLength={2000}
+                    onChange={(e) => setEdit({ ...edit, text: e.target.value })}
+                  />
+                  {warning}
+                  <button
+                    className="solid"
+                    disabled={busy || !edit.text.trim()}
+                    onClick={() =>
+                      perform(async () => {
+                        replace(
+                          await api<Workspace>("memory", {
+                            source: edit.source.id,
+                            revision: edit.revision,
+                            text: edit.text.trim(),
+                          }),
+                        );
+                        setEdit(undefined);
+                      })
+                    }
+                  >
+                    <Check size={16} />
+                    保存记忆
+                  </button>
+                </>
+              )}
+            </dialog>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
