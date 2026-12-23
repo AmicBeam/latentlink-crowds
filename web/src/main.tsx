@@ -34,6 +34,7 @@ import { Live } from "./live";
 import { Conversation } from "./conversation";
 import "./style.css";
 import "./conversation.css";
+import "./workbench.css";
 
 const store = "latentlink.local-demo.v1";
 const tabs = ["发现", "对话", "关注", "材料", "偏好"] as const;
@@ -539,6 +540,14 @@ function App() {
       {message && <div role="status">{message}</div>}
     </>
   );
+}
+if (!location.hash && location.protocol === "https:") {
+  void fetch("/api/status", { cache: "no-store" })
+    .then(async (r) => {
+      if (r.ok && (await r.json()).authorized && !location.hash)
+        location.replace("#try");
+    })
+    .catch(() => {}); // Keep the local example usable offline.
 }
 window.addEventListener("hashchange", () => location.reload());
 createRoot(document.getElementById("root")!).render(

@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
-import { Conversation, type Pending } from "./conversation";
+import { TopicRail } from "./workbench";
+import {
+  Brain,
+  FolderOpen,
+  PanelRight,
+  Settings2,
+  PanelsTopLeft,
+  LogOut,
+} from "lucide-react";
+import {
+  Conversation,
+  type ConversationHandle,
+  type Pending,
+} from "./conversation";
 import { Files, formats, type Media } from "./attachments";
 import type { Entry, Attachment } from "./model";
 import "./live.css";
@@ -63,13 +76,23 @@ const time = (n: number) =>
   });
 
 export function Live() {
+  const chat = useRef<ConversationHandle>(null);
+  const [panel, setPanel] = useState<"memory" | "files" | "settings">("memory");
+  const [collapsed, hideSide] = useState(false);
+  const [memoryFilter, filterMemory] = useState("");
+  const [fileFilter, filterFiles] = useState("");
   const [space, setSpace] = useState<Workspace>();
   const [intro, setIntro] = useState<Intro>();
   const [setup, showSetup] = useState(false);
   const [style, useStylePref] = useState(true);
   const [background, includeBackground] = useState(false);
   const [selected, choose] = useState<string[]>([]);
-  type BotState = "linked" | "available";
+  type BotState = "linked" | "available" | "setup";
+  type Status = { authorized: boolean; feishu?: BotState; online?: boolean };
+  const [online, setOnline] = useState<boolean>();
+  const [connecting, connect] = useState(false);
+  const [connectionError, failConnection] = useState("");
+  const secretField = useRef<HTMLInputElement>(null);
   const [bot, setBot] = useState<BotState>();
   const [binding, setBinding] = useState("");
   const [code, pair] = useState("");
@@ -98,16 +121,49 @@ export function Live() {
       locked.current = false;
     }
   }
+  useEffect(() => {
+    if (
+      !space ||
+      online === undefined ||
+      bot === "setup" ||
+      (panel !== "settings" && window.innerWidth >= 980)
+    )
+      return;
+    let disposed = false;
+    const timer = setInterval(
+      () => {
+        if (document.hidden) return;
+        void api<Status>("status")
+          .then((s) => {
+            if (disposed) return;
+            if (!s.authorized) return location.reload();
+            setOnline(s.online);
+          })
+          .catch(() => {
+            if (!disposed) setOnline(false);
+          });
+      },
+      online ? 30000 : 5000,
+    );
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [panel, bot, online, space]);
+  useEffect(() => {
+    if (panel !== "settings" || collapsed || setup) {
+      if (secretField.current) secretField.current.value = "";
+    }
+  }, [panel, collapsed, setup]);
   function replace(next: Workspace) {
     setSpace(next);
     choose((ids) => ids.filter((id) => next.facts.some((f) => f.id === id)));
   }
   async function reload() {
-    const status = await api<{ authorized: boolean; feishu?: BotState }>(
-      "status",
-    );
+    const status = await api<Status>("status");
     if (status.authorized) {
       setBot(status.feishu);
+      setOnline(status.online);
       const info = await api<Intro>("profile");
       replace(await api<Workspace>("workspace"));
       setIntro(info);
@@ -256,14 +312,14 @@ export function Live() {
   }
   const warning = error && <p role="alert">{error}</p>;
   return (
-    <div className="live">
+    <div className={space && !setup ? "live working" : "live"}>
       <header>
         <div className="bar">
           <div className="brand">
             <img src="./mark.svg" alt="" />
             LatentLink <small>CROWDS</small>
           </div>
-          <a href="./">
+          <a href="./#example">
             <ArrowLeft size={16} />
             本地示例
           </a>
@@ -330,206 +386,450 @@ export function Live() {
                 }
               />
             )}
-            <div hidden={setup}>
-              <div className="label">
-                <i />X 个人试用 · Codex{" "}
-                <button onClick={() => perform(reload)} disabled={busy}>
-                  <RefreshCw size={14} />
-                  刷新
-                </button>
-              </div>
-              <div className="heading">
-                <h1>主会话</h1>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    perform(async () => {
-                      await api("logout", {});
-                      location.reload();
-                    })
-                  }
-                >
-                  此设备退出
-                </button>
-              </div>
-              <div className="profileBar">
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    report("");
-                    showSetup(true);
-                    window.scrollTo(0, 0);
+            <div hidden={setup} className={collapsed ? "desk folded" : "desk"}>
+              <TopicRail
+                entries={entries}
+                latest={() => chat.current?.latest()}
+                open={(id) => chat.current?.openTopic(id)}
+                settings={() => {
+                  setPanel("settings");
+                  hideSide(false);
+                }}
+                linked={bot === "linked"}
+                name={intro?.profile?.name}
+              />
+              <section className="centerPane">
+                <div className="deskHead">
+                  <h1>
+                    <PanelsTopLeft size={19} />
+                    主会话
+                  </h1>
+                  <span className="engine">
+                    <i />
+                    {pending ? "正在回复" : "Codex"}
+                  </span>
+                  <button onClick={() => perform(reload)} disabled={busy}>
+                    <RefreshCw size={15} />
+                    刷新
+                  </button>
+                  <button
+                    className="rightToggle"
+                    onClick={() => hideSide((v) => !v)}
+                    aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
+                    title={collapsed ? "展开侧栏" : "收起侧栏"}
+                  >
+                    <PanelRight size={18} />
+                  </button>
+                </div>
+                {!plan && !edit && warning}
+                {restore && !busy && (
+                  <button
+                    className="restore"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "恢复上一次的问题和引用？会替换当前输入框中的草稿。",
+                        )
+                      ) {
+                        restore();
+                        setRestore(undefined);
+                        report("");
+                      }
+                    }}
+                  >
+                    恢复上一次提问
+                  </button>
+                )}
+                <Conversation
+                  ref={chat}
+                  visible={!setup}
+                  entries={entries}
+                  save={() => {}}
+                  remote={{
+                    remember,
+                    prepare,
+                    busy,
+                    pending,
+                    refresh: () => void perform(reload),
                   }}
-                >
-                  {intro?.profile ? "我的资料与偏好" : "让 X 了解我"}
-                </button>
-                {intro?.profile && (
-                  <>
-                    <label className="inline">
+                />
+              </section>
+              <aside className="sidePane" aria-label="个人工作区">
+                <div className="sideTabs">
+                  <button
+                    aria-pressed={panel === "memory"}
+                    onClick={() => setPanel("memory")}
+                  >
+                    <Brain size={16} />
+                    记忆{selected.length ? " · " + selected.length : ""}
+                  </button>
+                  <button
+                    aria-pressed={panel === "files"}
+                    onClick={() => setPanel("files")}
+                  >
+                    <FolderOpen size={16} />
+                    附件
+                  </button>
+                  <button
+                    aria-pressed={panel === "settings"}
+                    onClick={() => setPanel("settings")}
+                  >
+                    <Settings2 size={16} />
+                    设置
+                  </button>
+                </div>
+                <div className="sideScroll">
+                  <section
+                    className={
+                      "sidePart memoryPane" +
+                      (panel === "memory" ? " chosen" : "")
+                    }
+                  >
+                    <div className="scope">
+                      <h3>本轮上下文</h3>
+                      <p>只带入你选中的记忆和资料，发送前可逐项核对。</p>
+                      <div className="profileBar">
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            report("");
+                            showSetup(true);
+                            window.scrollTo(0, 0);
+                          }}
+                        >
+                          {intro?.profile ? "我的资料与偏好" : "让 X 了解我"}
+                        </button>
+                        {intro?.profile && (
+                          <>
+                            <label className="inline">
+                              <input
+                                type="checkbox"
+                                checked={style}
+                                onChange={(e) => useStylePref(e.target.checked)}
+                              />
+                              使用回答偏好
+                            </label>
+                            <label className="inline">
+                              <input
+                                type="checkbox"
+                                checked={background}
+                                onChange={(e) =>
+                                  includeBackground(e.target.checked)
+                                }
+                              />
+                              本轮带入个人背景
+                            </label>
+                            {intro.profile.goal && (
+                              <button
+                                disabled={busy}
+                                onClick={() =>
+                                  prepare(
+                                    "针对我的近期目标，请指出最值得先解决的问题，并给出一个现在能做的具体步骤。",
+                                    [],
+                                    () => {},
+                                    undefined,
+                                    true,
+                                  )
+                                }
+                              >
+                                用个人背景预览第一问
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="sub">
+                      <h3>已确认的记忆</h3>
+                      <small>本次选中 {selected.length} 条</small>
+                    </div>
+                    {current.size > 2 && (
                       <input
-                        type="checkbox"
-                        checked={style}
-                        onChange={(e) => useStylePref(e.target.checked)}
+                        className="deskSearch"
+                        aria-label="筛选记忆"
+                        placeholder="筛选记忆"
+                        value={memoryFilter}
+                        onChange={(e) => filterMemory(e.target.value)}
                       />
-                      使用回答偏好
-                    </label>
-                    <label className="inline">
-                      <input
-                        type="checkbox"
-                        checked={background}
-                        onChange={(e) => includeBackground(e.target.checked)}
-                      />
-                      本轮带入个人背景
-                    </label>
-                    {intro.profile.goal && (
+                    )}
+                    {memoryFilter &&
+                      ![...current.values()].some((m) =>
+                        m.text
+                          .toLowerCase()
+                          .includes(memoryFilter.trim().toLowerCase()),
+                      ) && <p>没有匹配的记忆</p>}
+                    {!current.size && (
+                      <p>
+                        点击自己消息旁的「记忆」确认一条记录。下次提问前可勾选带入，也可以随时更正。
+                      </p>
+                    )}
+                    {[...current.values()]
+                      .reverse()
+                      .filter((m) =>
+                        m.text
+                          .toLowerCase()
+                          .includes(memoryFilter.trim().toLowerCase()),
+                      )
+                      .map((m) => (
+                        <section key={m.id} className="box">
+                          <label className="inline">
+                            <input
+                              type="checkbox"
+                              checked={selected.includes(m.id)}
+                              disabled={
+                                busy ||
+                                (!selected.includes(m.id) &&
+                                  selected.length >= 6)
+                              }
+                              onChange={(e) =>
+                                choose(
+                                  e.target.checked
+                                    ? [...selected, m.id]
+                                    : selected.filter((i) => i !== m.id),
+                                )
+                              }
+                            />
+                            <span>{m.text}</span>
+                          </label>
+                          <details>
+                            <summary>查看原文与修订记录</summary>
+                            <p>
+                              {entries.find((e) => e.id === m.source)?.text}
+                            </p>
+                            {space.facts
+                              .filter((f) => f.id === m.id)
+                              .map((f) => (
+                                <p key={f.revision}>
+                                  第 {f.revision} 版 · {time(f.created)}　
+                                  {f.text}
+                                </p>
+                              ))}
+                          </details>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              remember(entries.find((e) => e.id === m.source)!)
+                            }
+                          >
+                            更正记忆
+                          </button>
+                        </section>
+                      ))}
+                  </section>
+                  <section
+                    className={
+                      "sidePart filesPane" +
+                      (panel === "files" ? " chosen" : "")
+                    }
+                  >
+                    <h3>会话附件</h3>
+                    <p>下载或点 ＋ 再次附加。过期文件无法重新发送。</p>
+                    <input
+                      className="deskSearch"
+                      aria-label="查找附件"
+                      placeholder="搜索文件名"
+                      value={fileFilter}
+                      onChange={(e) => filterFiles(e.target.value)}
+                    />
+                    <Files
+                      items={entries
+                        .flatMap((m) => m.files || [])
+                        .reverse()
+                        .filter((f) =>
+                          f.name
+                            .toLowerCase()
+                            .includes(fileFilter.toLowerCase()),
+                        )}
+                      refresh={() => void perform(reload)}
+                      again={(f) => chat.current?.attach(f)}
+                      busy={busy}
+                    />
+                    {!entries.some((m) =>
+                      m.files?.some((f) =>
+                        f.name.toLowerCase().includes(fileFilter.toLowerCase()),
+                      ),
+                    ) && (
+                      <p>
+                        {fileFilter
+                          ? "没有匹配的文件"
+                          : "发送后，图片和文档会出现在这里。"}
+                      </p>
+                    )}
+                  </section>
+                  <section
+                    className={
+                      "sidePart settingsPane" +
+                      (panel === "settings" ? " chosen" : "")
+                    }
+                  >
+                    <h3>飞书与设备</h3>
+                    {!bot && <p>独立飞书机器人尚未配置。</p>}
+                    {bot === "setup" && (
+                      <form
+                        className="connection"
+                        autoComplete="off"
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const form = e.currentTarget;
+                          const field = secretField.current;
+                          if (!field || connecting) return;
+                          const secret = field.value.trim();
+                          field.value = "";
+                          connect(true);
+                          failConnection("");
+                          try {
+                            await api("feishu/setup", {
+                              app_id: (
+                                form.elements.namedItem(
+                                  "app_id",
+                                ) as HTMLInputElement
+                              ).value.trim(),
+                              app_secret: secret,
+                            });
+                            await reload();
+                          } catch (err) {
+                            failConnection(
+                              err instanceof Error
+                                ? err.message
+                                : "请刷新查看连接状态。",
+                            );
+                          } finally {
+                            connect(false);
+                          }
+                        }}
+                      >
+                        <strong>连接独立机器人</strong>
+                        <p>
+                          填写 X
+                          专用自建应用的凭据。校验通过后仅保存在本机服务器的受限文件中。请勿使用
+                          Codex 机器人的凭据。
+                        </p>
+                        <label>
+                          App ID
+                          <input
+                            required
+                            name="app_id"
+                            placeholder="cli_…"
+                            spellCheck={false}
+                            autoCapitalize="none"
+                            maxLength={80}
+                          />
+                        </label>
+                        <label>
+                          App Secret
+                          <input
+                            required
+                            ref={secretField}
+                            type="password"
+                            autoComplete="off"
+                            maxLength={256}
+                          />
+                        </label>
+                        <button
+                          className="solid"
+                          type="submit"
+                          disabled={busy || connecting}
+                        >
+                          {connecting ? "正在校验…" : "校验并连接"}
+                        </button>
+                        {connectionError && (
+                          <small role="alert">{connectionError}</small>
+                        )}
+                      </form>
+                    )}
+                    {bot && bot !== "setup" && online !== undefined && (
+                      <div className="connection" role="status">
+                        <strong>
+                          {online
+                            ? "飞书长连接已建立"
+                            : "凭据已保存 · 等待长连接"}
+                        </strong>
+                        {bot !== "linked" && (
+                          <p>
+                            连接后，在飞书后台订阅接收消息事件
+                            im.message.receive_v1，确认已发布给本人。
+                          </p>
+                        )}
+                        {!online && (
+                          <small>
+                            状态会自动更新。如果长时间未连接，请检查服务与应用配置。
+                          </small>
+                        )}
+                      </div>
+                    )}
+                    {bot === "linked" && (
+                      <p>
+                        已绑定本人飞书。可私聊提问，确认后发送给
+                        Codex，也可以授权新设备。
+                      </p>
+                    )}
+                    {bot === "available" && (
+                      <details className="bot-pair" open={online === true}>
+                        <summary>绑定独立飞书机器人</summary>
+                        <p>
+                          私聊 X 发送“申请绑定”，在这里填写它回复的 12 位编号。
+                          绑定后，该账号可以批准新设备访问你的全部个人记录。请勿使用他人转发的编号。
+                        </p>
+                        <input
+                          aria-label="飞书绑定编号"
+                          placeholder="12 位编号"
+                          autoComplete="off"
+                          maxLength={12}
+                          value={binding}
+                          onChange={(e) =>
+                            setBinding(e.target.value.toUpperCase().trim())
+                          }
+                        />
+                        <button
+                          className="solid"
+                          disabled={busy || !/^[A-F0-9]{12}$/.test(binding)}
+                          onClick={() =>
+                            perform(async () => {
+                              await api("feishu", { code: binding });
+                              setBinding("");
+                              await reload();
+                            })
+                          }
+                        >
+                          确认绑定本人飞书
+                        </button>
+                      </details>
+                    )}
+
+                    <div className="deviceControls">
                       <button
                         disabled={busy}
                         onClick={() =>
-                          prepare(
-                            "针对我的近期目标，请指出最值得先解决的问题，并给出一个现在能做的具体步骤。",
-                            [],
-                            () => {},
-                            undefined,
-                            true,
-                          )
+                          perform(async () => {
+                            await api("logout", {});
+                            location.reload();
+                          })
                         }
                       >
-                        用个人背景预览第一问
+                        <LogOut size={16} />
+                        此设备退出
                       </button>
-                    )}
-                  </>
-                )}
-              </div>
-              {bot === "linked" && (
-                <p>已绑定独立飞书机器人 · 仅限本人私聊授权设备</p>
-              )}
-              {bot === "available" && (
-                <details className="bot-pair">
-                  <summary>绑定独立飞书机器人</summary>
-                  <p>
-                    私聊 X 发送“申请绑定”，在这里填写它回复的 12 位编号。
-                    绑定后，该账号可以批准新设备访问你的全部个人记录。请勿使用他人转发的编号。
-                  </p>
-                  <input
-                    aria-label="飞书绑定编号"
-                    placeholder="12 位编号"
-                    autoComplete="off"
-                    maxLength={12}
-                    value={binding}
-                    onChange={(e) =>
-                      setBinding(e.target.value.toUpperCase().trim())
-                    }
-                  />
-                  <button
-                    className="solid"
-                    disabled={busy || !/^[A-F0-9]{12}$/.test(binding)}
-                    onClick={() =>
-                      perform(async () => {
-                        await api("feishu", { code: binding });
-                        setBinding("");
-                        await reload();
-                      })
-                    }
-                  >
-                    确认绑定本人飞书
-                  </button>
-                </details>
-              )}
-              {!plan && !edit && warning}
-              {restore && !busy && (
-                <button
-                  className="restore"
-                  onClick={() => {
-                    if (
-                      confirm(
-                        "恢复上一次的问题和引用？会替换当前输入框中的草稿。",
-                      )
-                    ) {
-                      restore();
-                      setRestore(undefined);
-                      report("");
-                    }
-                  }}
-                >
-                  恢复上一次提问
-                </button>
-              )}
-              <Conversation
-                visible={!setup}
-                entries={entries}
-                save={() => {}}
-                remote={{
-                  remember,
-                  prepare,
-                  busy,
-                  pending,
-                  refresh: () => void perform(reload),
-                }}
-              />
-              <div className="sub">
-                <h3>已确认的记忆</h3>
-                <small>本次选中 {selected.length} 条</small>
-              </div>
-              {!current.size && (
-                <p>
-                  点击自己消息旁的「记忆」确认一条记录。下次提问前可勾选带入，也可以随时更正。
-                </p>
-              )}
-              {[...current.values()].map((m) => (
-                <section key={m.id} className="box">
-                  <label className="inline">
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(m.id)}
-                      disabled={busy}
-                      onChange={(e) =>
-                        choose(
-                          e.target.checked
-                            ? [...selected, m.id]
-                            : selected.filter((i) => i !== m.id),
-                        )
-                      }
-                    />
-                    <span>{m.text}</span>
-                  </label>
-                  <details>
-                    <summary>查看原文与修订记录</summary>
-                    <p>{entries.find((e) => e.id === m.source)?.text}</p>
-                    {space.facts
-                      .filter((f) => f.id === m.id)
-                      .map((f) => (
-                        <p key={f.revision}>
-                          第 {f.revision} 版 · {time(f.created)}　{f.text}
-                        </p>
-                      ))}
-                  </details>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      remember(entries.find((e) => e.id === m.source)!)
-                    }
-                  >
-                    更正记忆
-                  </button>
-                </section>
-              ))}
-              <button
-                className="clear"
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    confirm(
-                      "清空此个人空间全部对话、附件、记忆与个人资料？所有绑定设备均受影响。已发往模型的内容无法收回。",
-                    )
-                  )
-                    void perform(async () => {
-                      await api("clear", {});
-                      location.reload();
-                    });
-                }}
-              >
-                清空个人空间记录
-              </button>
+                      <button
+                        className="clear"
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            confirm(
+                              "清空此个人空间全部对话、附件、记忆与个人资料？所有绑定设备均受影响。已发往模型的内容无法收回。",
+                            )
+                          )
+                            void perform(async () => {
+                              await api("clear", {});
+                              location.reload();
+                            });
+                        }}
+                      >
+                        清空个人空间记录
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              </aside>
               <dialog
                 ref={dlg}
                 aria-labelledby="liveTitle"

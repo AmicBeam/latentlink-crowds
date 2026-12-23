@@ -1,8 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useImperativeHandle,
+  type Ref,
+} from "react";
 import { ArrowUp, Check, History, Quote, Search, X } from "lucide-react";
 import { AttachmentPanel, Files, useFiles, type Media } from "./attachments";
 import { Reply, CopyReply, Progress } from "./reply";
-import { appendEntry, type Entry, type Activity } from "./model";
+import {
+  appendEntry,
+  type Entry,
+  type Activity,
+  type Attachment,
+} from "./model";
 
 function titleOf(text: string) {
   const first = Array.from(text.split(/[，。！？\n]/)[0].trim() || text);
@@ -29,19 +40,26 @@ export type Remote = {
   remember: (entry: Entry) => void;
   busy: boolean;
 };
+export type ConversationHandle = {
+  openTopic: (topic?: string) => void;
+  latest: () => void;
+  attach: (file: Attachment) => void;
+};
 type Props = {
+  ref?: Ref<ConversationHandle>;
   remote?: Remote;
   visible: boolean;
   entries: Entry[];
   save: (entries: Entry[]) => void;
 };
 
-export function Conversation({ visible, entries, save, remote }: Props) {
+export function Conversation({ visible, entries, save, remote, ref }: Props) {
   const files = useFiles();
   const [draft, write] = useState("");
   const canSend = !!draft.trim() || files.items.length > 0;
   const [refs, link] = useState<string[]>([]);
   const [query, search] = useState("");
+  const [topic, focusTopic] = useState<string>();
   const [preview, show] = useState<Entry>();
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -52,10 +70,12 @@ export function Conversation({ visible, entries, save, remote }: Props) {
     if (!groups.has(entry.topic)) groups.set(entry.topic, []);
     groups.get(entry.topic)!.push(entry);
   }
-  const results = [...groups.values()].filter((items) =>
-    items.some((m) =>
-      m.text.toLowerCase().includes(query.trim().toLowerCase()),
-    ),
+  const results = [...groups.values()].filter(
+    (items) =>
+      (!topic || items[0].topic === topic) &&
+      items.some((m) =>
+        m.text.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
   );
   const pending = remote?.pending;
   const follow = useRef(true);
@@ -69,7 +89,23 @@ export function Conversation({ visible, entries, save, remote }: Props) {
     previous.current = !!pending;
   }, [visible, entries.length, pending]);
 
+  useImperativeHandle(ref, () => ({
+    openTopic: (id) => {
+      open();
+      focusTopic(id);
+    },
+    latest: () => {
+      if (stream.current)
+        stream.current.scrollTop = stream.current.scrollHeight;
+      field.current?.focus();
+    },
+    attach: (f) => {
+      void files.again(f);
+      field.current?.focus();
+    },
+  }));
   function open(item?: Entry) {
+    focusTopic(undefined);
     search("");
     show(item);
     dialog.current?.showModal();
@@ -140,9 +176,35 @@ export function Conversation({ visible, entries, save, remote }: Props) {
       >
         {!entries.length && !pending && (
           <div className="emptyChat">
+            {remote && <img className="emptyArt" src="./orbit.svg" alt="" />}
             <History />
             <h3>先记下一个问题</h3>
             <p>下一次可以从话题列表引用它，接着聊。</p>
+            {remote && (
+              <div className="starters">
+                {["比较两个方案", "梳理一份材料", "探索一个想法"].map(
+                  (s, i) => (
+                    <button
+                      key={s}
+                      onClick={() => {
+                        write(
+                          (d) =>
+                            d ||
+                            [
+                              "请帮我比较这两个方案，重点考虑",
+                              "请梳理附件里的关键结论、依据和待验证的问题。",
+                              "我想探索一个新想法，请先帮我找出关键假设。",
+                            ][i],
+                        );
+                        field.current?.focus();
+                      }}
+                    >
+                      {s}
+                    </button>
+                  ),
+                )}
+              </div>
+            )}
           </div>
         )}
         {entries.map((entry) => (
@@ -325,7 +387,10 @@ export function Conversation({ visible, entries, save, remote }: Props) {
               <input
                 aria-label="搜索话题"
                 value={query}
-                onChange={(e) => search(e.target.value)}
+                onChange={(e) => {
+                  focusTopic(undefined);
+                  search(e.target.value);
+                }}
                 placeholder="搜索话题或原文"
               />
             </label>
@@ -338,7 +403,7 @@ export function Conversation({ visible, entries, save, remote }: Props) {
             {results.map((items) => (
               <details
                 key={items[0].topic}
-                open={query.trim() ? true : undefined}
+                open={topic || query.trim() ? true : undefined}
               >
                 <summary>
                   {titleOf(items[0].text)} <small>· {items.length} 条</small>

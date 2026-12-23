@@ -25,6 +25,8 @@ if __name__ == "__main__":
                 ).fetchone():
                     db.execute("DELETE FROM feishu_owner")
                     db.execute("DELETE FROM feishu_pending")
+                    db.execute("DELETE FROM devices WHERE digest LIKE 'feishu:%'")
+                    db.execute("UPDATE policy SET epoch=epoch+1")
             print(
                 "Feishu unlinked. Use --revoke-all to revoke existing browser sessions."
             )

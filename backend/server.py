@@ -16,9 +16,9 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
-from . import attachments, profile, stream
+from . import attachments, feishu_config, profile, stream
 from .feishu import Binding
 from .store import Conflict, Store, digest
 
@@ -66,6 +66,12 @@ class Turn(Preview):
     consent: bool
 
 
+class FeishuSetup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    app_id: str = Field(pattern=r"^cli_[a-zA-Z0-9]{1,76}$")
+    app_secret: SecretStr = Field(min_length=1, max_length=256)
+
+
 class FeishuConfirmation(BaseModel):
     code: str = Field(pattern=r"^[0-9A-F]{12}$")
 
@@ -103,6 +109,16 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     bot = Binding(store, bot_id) if bot_id else None
     origin = origin or os.environ.get("X_ORIGIN", "http://127.0.0.1:8765")
     secure = origin.startswith("https://")
+    config = os.getenv("X_FEISHU_CONFIG")
+    excluded_app = os.getenv("X_FEISHU_EXCLUDED_APP")
+    config = Path(config) if config and secure and not bot_id else None
+
+    def current_bot():
+        nonlocal bot
+        if config and config.exists() and not bot:
+            bot = Binding(store, feishu_config.credentials(config)[0])
+        return bot
+
     cookie = "__Host-llx" if secure else "llx-dev"
 
     def cleanup():
@@ -247,14 +263,40 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     @app.get("/api/status")
     def status(req: Request):
         state = {"authorized": store.authorized(req.state.device)}
-        if bot and state["authorized"]:
+        if not state["authorized"]:
+            return state
+        bot = current_bot()
+        if config:
+            if not bot:
+                state["feishu"] = "setup"
+            else:
+                state["online"] = feishu_config.online(config)
+        if bot:
             with store.db() as db:
                 state["feishu"] = "linked" if bot.owner(db) else "available"
         return state
 
+    @app.post("/api/feishu/setup")
+    def setup_feishu(req: Request, body: FeishuSetup):
+        require(req)
+        if not config:
+            raise HTTPException(404, "未启用网页配置")
+        if config.exists():
+            raise Conflict("已配置独立应用，不能在线替换。")
+        secret = body.app_secret.get_secret_value().strip()
+        if body.app_id == excluded_app or not secret:
+            raise Conflict("请使用 X 独立应用的凭据。")
+        feishu_config.validate(body.app_id, secret)
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401, "请先绑定这台设备")
+            feishu_config.publish(config, body.app_id, secret)
+        return {"ok": True}
+
     @app.post("/api/feishu")
     def confirm_feishu(req: Request, body: FeishuConfirmation):
         require(req)
+        bot = current_bot()
         if not bot:
             raise HTTPException(404, "独立机器人未启用")
         bot.confirm(req.state.device, body.code)

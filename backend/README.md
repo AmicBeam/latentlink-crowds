@@ -59,7 +59,7 @@ uv pip install --python .venv/bin/python -r backend/requirements.txt
 
 单条消息最多 2000 字，最多各选 6 条引用和记忆。未引用时新建话题，同一话题补入最近 8 条内未重复引用的消息。每次调用都启动临时模型线程，禁用命令、搜索等工具。运行目录和进程环境隔离，登录文件以只读方式提供给 Codex。需要续登时在宿主本机处理。预览显示本轮用户材料，不含固定的系统指令。
 
-本轮支持手动记忆、显式引用和图文推理。存储为文件权限隔离的明文 SQLite。没有真实用户多租户隔离、自动语义切题、向量召回、跨日主动追踪或飞书问答。无引用的消息不会自动携带其他会话。清空后其他设备已加载的页面须刷新。当前只供本人使用。
+本轮支持手动记忆、显式引用和图文推理。存储为文件权限隔离的明文 SQLite。没有真实用户多租户隔离、自动语义切题、向量召回或跨日主动追踪。无引用的消息不会自动携带其他会话。清空后其他设备已加载的页面须刷新。当前只供本人使用。
 
 ## 验证
 
@@ -72,13 +72,22 @@ uv pip install --python .venv/bin/python -r backend/requirements.txt
 
 ## 可选的独立飞书机器人
 
-这个独立进程只负责绑定本人飞书和批准新浏览器。它不经过 BotMux，不读取聊天历史，也不把消息发给模型。问答和记忆仍走网页。默认不开启。
+这个可选进程通过长连接接收本人私聊，支持绑定、批准新浏览器和单轮文本问答。它不经过 BotMux，不读取飞书聊天历史。
 
 1. 在[飞书开发者后台](https://open.feishu.cn/app)创建企业自建应用，建议取名 LatentLink X。添加机器人能力，可用范围限制为本人。按[飞书消息说明](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/guide/faq)申请单聊接收 `im:message.p2p_msg:readonly` 和机器人发送 `im:message:send_as_bot`。无需群聊、通讯录或历史消息权限。
-2. 在服务器安装可选依赖 `uv pip install --python .venv/bin/python -r backend/requirements-feishu.txt`。Web 和机器人进程配置相同的绝对路径 X_DB 和独立应用的 X_FEISHU_APP_ID。仅为机器人进程注入 X_FEISHU_APP_SECRET，使用受限的服务配置文件。不要把凭据放进网页、命令行参数、聊天、代码或日志。
+2. 在服务器安装可选依赖 `uv pip install --python .venv/bin/python -r backend/requirements-feishu.txt`。两个进程使用相同的 X_DB、隔离运行环境和 Codex 启动配置。凭据可以由服务管理器提供，两个进程设置 X_FEISHU_APP_ID，仅机器人进程设置 X_FEISHU_APP_SECRET。也可在 HTTPS 站点使用下方的一次性配置。不要把凭据放入命令行参数、聊天、代码或日志。
 3. 构建并重启 Web，另起单个常驻进程 `.venv/bin/python -m backend.feishu`。进程通过飞书官方 SDK 主动建立长连接，无需在 Nginx 设置公网回调。在飞书后台保存长连接订阅，添加接收消息事件 `im.message.receive_v1` 并发布到本人。不要复用开发机器人的应用身份。
 4. 首台设备由服务器本地批准。私聊新机器人发送“申请绑定”，将机器人返回的 12 位编号填入本人已经登录的 X 网页，确认授权。编号有效 5 分钟，再次申请会替换旧编号。只用本人刚申请的编号。首次绑定前任何飞书账号都不能批准设备。
 5. 本人私聊机器人发送“授权我的设备 设备编号”，其中编号为本人新浏览器显示的 10 位编号。单独发编号无效。已绑定账号由应用、租户和用户 Open ID 共同识别。群消息、过期事件和重复投递均忽略。回执失败时先在原浏览器检查状态，未批准才重新发起。
 6. 终端运行 `.venv/bin/python -m backend.owner --unlink-feishu` 可解除飞书绑定和待绑定请求。既有浏览器会话继续有效。紧急停用时先停止机器人进程，再解除绑定并运行 `.venv/bin/python -m backend.owner --revoke-all`。清空对话不会清除设备或飞书授权。
 
 使用 `.venv/bin/python -m unittest checks.feishu_test checks.personal_test -v` 离线验证。真实应用仍需验证连接、发布范围、私聊收发及新浏览器批准。
+
+
+### 从工作台连接
+
+可选配置要求两个进程都设置 X_FEISHU_CONFIG，指定服务私有目录（0700）下的 JSON 文件绝对路径，同时留空 X_FEISHU_APP_ID。Web 服务可将 X_FEISHU_EXCLUDED_APP 设为已有开发机器人的应用 ID 以拒绝复用。将 X_ORIGIN 设为 HTTPS 来源。用 systemd.path 监视该配置文件，PathExists 指向同一路径，由它启动对应的独立服务。不要将私有目录暴露为静态资源。
+
+本人在已获准的浏览器打开「飞书与设备」，填写专用应用 ID 和密钥。服务向飞书校验后以 0600 权限一次性写入明文配置。Web API 不返回密钥，不能覆盖已有配置。更换应用前停止监听与机器人，解除绑定，移走旧配置和 .online 标记，然后重启 Web 和监听器。工作台根据最近 25 秒内的连接心跳展示长连接状态。事件订阅、发布范围和回复权限需要另行验证。
+
+绑定成功后，私聊发一条不超过 2000 字的问题。机器人返回确认指令，5 分钟内回复「确认发送 六位编号」才会将这条文字送给远程 Codex。新问题替换待确认内容，「取消」可放弃，进程重启后待确认内容失效。成功后问答写入与 Web 共用的个人空间，刷新工作台即可查看和引用。单轮不携带其他会话、资料或记忆。文件、图片和多轮引用仍用 Web。飞书平台本身会收到私聊内容。
