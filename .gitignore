@@ -11,3 +11,6 @@ logs/
 *.sqlite*
 *.session
 .codex/
+
+web/node_modules/
+web/dist/
