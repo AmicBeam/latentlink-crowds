@@ -10,11 +10,11 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import profile
+from . import profile, stream
 from .feishu import Binding
 from .store import Conflict, Store, digest
 
@@ -80,7 +80,7 @@ def generate(payload):
     return result.stdout.strip()
 
 
-def create_app(path=None, origin=None, model=generate):
+def create_app(path=None, origin=None, model=generate, event_source=None):
     os.umask(0o077)
     store = Store(path or os.environ.get("X_DB", str(ROOT / "private/personal.sqlite")))
     bot_id = os.getenv("X_FEISHU_APP_ID")
@@ -244,6 +244,25 @@ def create_app(path=None, origin=None, model=generate):
             body.version,
             body.selection(),
         )
+        if req.headers.get("accept") == "application/x-ndjson":
+
+            async def simulated():
+                yield "result", model(context)
+
+            source = event_source or (stream.events if model is generate else None)
+            return StreamingResponse(
+                stream.response(
+                    store,
+                    device,
+                    key,
+                    topic,
+                    epoch,
+                    body,
+                    source(context) if source else simulated(),
+                ),
+                media_type="application/x-ndjson",
+                headers={"X-Accel-Buffering": "no"},
+            )
         try:
             result = model(context)
         except (subprocess.SubprocessError, OSError, RuntimeError, UnicodeError):

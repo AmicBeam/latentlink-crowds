@@ -69,10 +69,10 @@ try {
     if (n) await snap("preview");
     await click("允许本次推理并保存");
     await page
-      .locator(".turn")
+      .locator(".turn:not(.pending)")
       .nth(n + 1)
       .waitFor({ timeout: 125000 });
-    const output = await page.locator(".turn p").last().innerText();
+    const output = await page.locator(".turn .reply").last().innerText();
     console.log("Answer", output.slice(0, 120));
     assert.match(output, expected);
   }

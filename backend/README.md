@@ -31,6 +31,14 @@ uv pip install --python .venv/bin/python -r backend/requirements.txt
 
 运行 `node web/test/introduction.mjs` 可用临时库和模拟回答验证引导。设置 USE_CODEX=1 会消耗一次真实模型推理。
 
+## 主会话回复
+
+桌面端 Enter 打开发送预览，Shift + Enter 换行。批准后，用户提问和 X 的回复卡片出现在主会话中。等待时可以编辑下一条草稿，需等本轮结束后再发送。失败后可选择恢复上一次提问及引用。网络中断时先刷新核对服务器上的完成状态，避免重复提交。
+
+网页通过 POST /api/turn 请求 application/x-ndjson，反向代理应关闭响应缓冲。保留原有 JSON 请求方式。流式响应展示已确认材料、Codex 接收、公开进度、工具类型及状态、正文增量和完成时间。工具仍默认关闭。执行记录仅保存公开步骤和相对耗时，不记录内部推理、原始工具参数或返回体。保存上限为前 64 条加完成状态。记录与回答一起清空，引用时只带入原文。旧回答支持 Markdown 排版，没有历史执行记录。
+
+网页将助手回答显示为 Markdown，支持表格、列表和代码块。复制保留 Markdown 原文。仅允许 HTTP 和 HTTPS 链接，不执行嵌入的 HTML，不加载远程图片。用户输入和提交前的材料清单仍展示原文。
+
 ## 一轮试用
 
 1. 在主会话中写“青柠项目预算 260 元”。检查预览，选择允许本次推理和保存。用自己消息旁的“记忆”确认，再把预算更正为 380 元。
@@ -45,8 +53,8 @@ uv pip install --python .venv/bin/python -r backend/requirements.txt
 ## 验证
 
 ```sh
-.venv/bin/python -m unittest checks.personal_test -v
-(cd web && npm test && npm run test:browser)
+.venv/bin/python -m unittest checks.personal_test checks.stream_test -v
+(cd web && npm test && npm run test:browser && node test/reply.mjs)
 ```
 
 安装 Playwright Chromium 或设置 CHROMIUM_BIN 后，在已构建前端的情况下可以用 `node web/test/live.mjs` 执行真实模型测试。它以临时数据库启动回环服务，绑定临时浏览器，消耗两次真实推理，最后移除测试目录。普通单元测试不会调用模型。

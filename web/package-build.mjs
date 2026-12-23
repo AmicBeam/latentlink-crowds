@@ -1,5 +1,5 @@
 // Keep the file preview self-contained. Only fixed public build assets are cached.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 const read = (p) => readFileSync("dist/" + p, "utf8");
 const index = read("index.html");
@@ -8,10 +8,17 @@ const css = index.match(/href="(.+?\.css)"/)[1];
 const legal = [
   "Required Notice: Copyright 2026 AmicBeam (https://github.com/AmicBeam/latentlink-crowds)",
   readFileSync("../LICENSE", "utf8"),
-  ...["react", "react-dom", "scheduler", "lucide-react"].map(
-    (name) =>
-      name + "\n" + readFileSync("node_modules/" + name + "/LICENSE", "utf8"),
-  ),
+  ...Object.entries(
+    JSON.parse(readFileSync("package-lock.json", "utf8")).packages,
+  )
+    .filter(([dir, meta]) => dir && !meta.dev)
+    .map(([dir]) => {
+      const license = readdirSync(dir).find((f) =>
+        /^licen[sc]e(\.|$)/i.test(f),
+      );
+      if (!license) throw Error("Missing license in " + dir);
+      return dir + "\n" + readFileSync(dir + "/" + license, "utf8");
+    }),
 ].join("\n\n");
 writeFileSync("dist/NOTICE.txt", legal);
 let html = index

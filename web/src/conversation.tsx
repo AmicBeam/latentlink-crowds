@@ -1,14 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, History, Quote, Search, X } from "lucide-react";
-import { appendEntry, type Entry } from "./model";
+import { Reply, CopyReply, Progress } from "./reply";
+import { appendEntry, type Entry, type Activity } from "./model";
 
 function titleOf(text: string) {
   const first = Array.from(text.split(/[，。！？\n]/)[0].trim() || text);
   return first.slice(0, 16).join("") + (first.length > 16 ? "…" : "");
 }
 
+export type Pending = { question: string; steps: Activity[]; text: string };
+function Body({ item }: { item: Entry }) {
+  return item.role === "assistant" ? (
+    <Reply text={item.text} />
+  ) : (
+    <p>{item.text}</p>
+  );
+}
 export type Remote = {
-  prepare: (question: string, refs: string[], clear: () => void) => void;
+  pending?: Pending;
+  prepare: (
+    question: string,
+    refs: string[],
+    clear: () => (() => void) | void,
+  ) => void;
   remember: (entry: Entry) => void;
   busy: boolean;
 };
@@ -38,10 +52,17 @@ export function Conversation({ visible, entries, save, remote }: Props) {
       m.text.toLowerCase().includes(query.trim().toLowerCase()),
     ),
   );
+  const pending = remote?.pending;
+  const follow = useRef(true);
+  const previous = useRef(false);
   useEffect(() => {
     const node = stream.current;
-    if (node && visible) node.scrollTop = node.scrollHeight;
-  }, [visible, entries.length]);
+    if (!node || !visible) return;
+    if (pending && !previous.current) follow.current = true;
+    if (follow.current || (!previous.current && !pending))
+      node.scrollTop = node.scrollHeight;
+    previous.current = !!pending;
+  }, [visible, entries.length, pending]);
 
   function open(item?: Entry) {
     search("");
@@ -102,8 +123,17 @@ export function Conversation({ visible, entries, save, remote }: Props) {
   const missing = refs.some((id) => !messages.has(id));
   return (
     <div hidden={!visible} className="conversation">
-      <div className="timeline" ref={stream} role="log" aria-label="主会话记录">
-        {!entries.length && (
+      <div
+        className="timeline"
+        onScroll={(e) => {
+          const n = e.currentTarget;
+          follow.current = n.scrollHeight - n.scrollTop - n.clientHeight < 48;
+        }}
+        ref={stream}
+        role="log"
+        aria-label="主会话记录"
+      >
+        {!entries.length && !pending && (
           <div className="emptyChat">
             <History />
             <h3>先记下一个问题</h3>
@@ -121,8 +151,13 @@ export function Conversation({ visible, entries, save, remote }: Props) {
                     : ""}
                 {entry.label || "本机记录"}
               </span>
+              {entry.role === "assistant" && <CopyReply text={entry.text} />}
               {remote && entry.role === "user" && (
-                <button type="button" onClick={() => remote.remember(entry)}>
+                <button
+                  type="button"
+                  disabled={remote.busy}
+                  onClick={() => remote.remember(entry)}
+                >
                   记忆
                 </button>
               )}
@@ -135,9 +170,28 @@ export function Conversation({ visible, entries, save, remote }: Props) {
               </button>
             </div>
             <div className="chips">{entry.refs.map((id) => chip(id))}</div>
-            <p>{entry.text}</p>
+            {entry.activity?.length ? (
+              <Progress steps={entry.activity} />
+            ) : null}
+            <Body item={entry} />
           </section>
         ))}
+        {pending && (
+          <>
+            <section className="turn user pending">
+              <div className="turnLabel">我</div>
+              <p>{pending.question}</p>
+            </section>
+            <section className="turn assistant pending" aria-busy="true">
+              <div className="turnLabel">X</div>
+              <Progress steps={pending.steps} live />
+              {pending.steps.at(-1)?.kind === "update" && (
+                <Reply text={pending.steps.at(-1)!.text} />
+              )}
+              {pending.text && <Reply text={pending.text} />}
+            </section>
+          </>
+        )}
       </div>
       <form
         className="compose"
@@ -146,8 +200,13 @@ export function Conversation({ visible, entries, save, remote }: Props) {
           if (!draft.trim() || missing || remote?.busy) return;
           if (remote) {
             remote.prepare(draft.trim(), refs, () => {
+              const sent = draft;
               link([]);
               write("");
+              return () => {
+                write(sent);
+                link(refs);
+              };
             });
             return;
           }
@@ -161,10 +220,28 @@ export function Conversation({ visible, entries, save, remote }: Props) {
           aria-label="主会话输入"
           ref={field}
           value={draft}
+          readOnly={remote?.busy && !pending}
+          onKeyDown={(e) => {
+            if (
+              remote &&
+              !pending &&
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing &&
+              matchMedia("(pointer:fine)").matches
+            ) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }}
           onChange={(e) => write(e.target.value)}
           rows={2}
           maxLength={2000}
-          placeholder="写下问题，或引用之前的话题…"
+          placeholder={
+            pending
+              ? "可以先写下一条，回复完成后再发送…"
+              : "写下问题，或引用之前的话题…"
+          }
         />
         <div className="composeActions">
           <button type="button" onClick={() => open()}>
@@ -198,7 +275,7 @@ export function Conversation({ visible, entries, save, remote }: Props) {
         <h2 id="refTitle">{preview ? "引用原文" : "话题列表"}</h2>
         {preview ? (
           <>
-            <p>{preview.text}</p>
+            <Body item={preview} />
             {choose(preview)}
           </>
         ) : (
@@ -228,7 +305,7 @@ export function Conversation({ visible, entries, save, remote }: Props) {
                 </summary>
                 {items.map((m) => (
                   <div key={m.id} className="quoteRow">
-                    <p>{m.text}</p>
+                    <Body item={m} />
                     {choose(m)}
                   </div>
                 ))}

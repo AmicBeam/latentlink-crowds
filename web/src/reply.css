@@ -1,0 +1,181 @@
+.reply {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.75;
+  min-width: 0;
+  white-space: normal;
+}
+.reply :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.1em 0 0.5em;
+  font-size: 1.07em;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: -0.02em;
+}
+.reply h1 {
+  font-size: 1.35em;
+}
+.reply h2 {
+  font-size: 1.24em;
+}
+.reply h3 {
+  font-size: 1.14em;
+}
+.conversation .reply p {
+  white-space: normal;
+  margin: 0.65em 0;
+  color: inherit;
+  font-size: inherit;
+}
+.reply :is(ol, ul) {
+  margin: 0.55em 0;
+  padding-left: 1.55em;
+}
+.reply li {
+  margin: 0.27em 0;
+  padding-left: 0.14em;
+}
+.reply li::marker {
+  color: var(--sea);
+  font-weight: 650;
+}
+.reply :is(ol, ul) :is(ol, ul) {
+  margin: 0.2em 0;
+}
+.reply blockquote {
+  color: #375862;
+  padding: 0.2em 0.9em;
+  border-left: 3px solid #36af94;
+  margin: 0.8em 0;
+}
+.reply a {
+  color: #075f77;
+  text-underline-offset: 3px;
+}
+.reply code {
+  font:
+    0.91em/1.6 ui-monospace,
+    monospace;
+  background: #153b4a10;
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+.reply pre {
+  overflow: auto;
+  background: #18263a;
+  color: #daf9f3;
+  border-radius: 12px;
+  padding: 14px 17px;
+}
+.reply pre code {
+  background: none;
+  padding: 0;
+  white-space: pre;
+}
+.reply hr {
+  border: 0;
+  border-top: 1px solid #a5cfc2;
+  margin: 1.25em 0;
+}
+.reply .tableScroll {
+  overflow-x: auto;
+  margin: 0.8em 0;
+}
+.reply table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 0.93em;
+  background: #ffffff70;
+}
+.reply th,
+.reply td {
+  border: 1px solid #b4d9ce;
+  padding: 0.42em 0.7em;
+  min-width: 5em;
+}
+.reply th {
+  background: #14766110;
+}
+.reply .task-list-item {
+  list-style: none;
+}
+.conversation .reply > :first-child {
+  margin-top: 0;
+}
+.conversation .reply > :last-child {
+  margin-bottom: 0;
+}
+.turnLabel {
+  gap: 12px;
+}
+.turnLabel span {
+  margin-right: auto;
+}
+.conversation .progress {
+  font-size: 13px;
+  color: #35645f;
+  margin: 5px 0 12px;
+}
+.conversation .progress summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #20665f;
+  cursor: pointer;
+  padding: 4px 0;
+}
+.progress summary::-webkit-details-marker {
+  display: none;
+}
+.progress[open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+.progress time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #476861;
+}
+.progress ol {
+  list-style: none;
+  padding: 4px 12px;
+  margin: 5px 0;
+  border-left: 2px solid #aedccd;
+}
+.progress li {
+  display: flex;
+  gap: 12px;
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.progress li time {
+  min-width: 48px;
+}
+.progress .spinning {
+  animation: rotateProgress 1.4s linear infinite;
+}
+@keyframes rotateProgress {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress .spinning {
+    animation: none;
+  }
+}
+.conversation .pending {
+  margin-bottom: 8px;
+}
+.conversation .pending .progress:last-child {
+  margin-bottom: 0;
+}
+@media (max-width: 480px) {
+  .reply {
+    font-size: 15px;
+  }
+  .turnLabel {
+    gap: 8px;
+  }
+}

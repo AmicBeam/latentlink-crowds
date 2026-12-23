@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
-import { Conversation } from "./conversation";
+import { Conversation, type Pending } from "./conversation";
 import type { Entry } from "./model";
 import "./live.css";
 import { Introduction, type Intro, type Profile } from "./introduction";
@@ -30,7 +30,7 @@ type Plan = {
   version: string;
   input: Input;
   key: string;
-  clear: () => void;
+  clear: () => (() => void) | void;
 };
 type Edit = { source: Entry; text: string; revision: number };
 
@@ -73,6 +73,8 @@ export function Live() {
   const [code, pair] = useState("");
   const [busy, wait] = useState(false);
   const [error, report] = useState("");
+  const [restore, setRestore] = useState<() => void>();
+  const [pending, setPending] = useState<Pending>();
   const [plan, setPlan] = useState<Plan>();
   const [edit, setEdit] = useState<Edit>();
   const dlg = useRef<HTMLDialogElement>(null);
@@ -156,7 +158,7 @@ export function Live() {
   function prepare(
     question: string,
     refs: string[],
-    clear: () => void,
+    clear: () => (() => void) | void,
     withGoal = false,
   ) {
     const useBackground = withGoal || background;
@@ -172,6 +174,76 @@ export function Live() {
       );
       setPlan({ ...preview, input, key: crypto.randomUUID(), clear });
     });
+  }
+  async function sendTurn(plan: Plan) {
+    setPlan(undefined);
+    setRestore(undefined);
+    const recover = plan.clear();
+    const current: Pending = {
+      question: plan.input.question,
+      steps: [],
+      text: "",
+    };
+    setPending({ ...current });
+    let frame = 0;
+    try {
+      const response = await fetch("/api/turn", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/x-ndjson",
+        },
+        body: JSON.stringify({
+          ...plan.input,
+          key: plan.key,
+          version: plan.version,
+          consent: true,
+        }),
+      });
+      if (response.status === 401) location.reload();
+      if (!response.ok || !response.body) {
+        const error = await response.json().catch(() => ({}));
+        throw Error(error.detail || "请求失败，请刷新查看。");
+      }
+      const reader = response.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) throw Error("连接中断，请刷新确认是否已保存。");
+        const lines = (buffer + value).split("\n");
+        buffer = lines.pop()!;
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const event = JSON.parse(line);
+          if (event.error) throw Error(event.error);
+          if (event.workspace) {
+            replace(event.workspace);
+
+            choose([]);
+            includeBackground(false);
+            return;
+          }
+          if (event.step) {
+            current.steps = [...current.steps, event.step];
+            if (event.step.kind === "writing") current.text = "";
+          }
+          if (event.delta) current.text += event.delta;
+          if (!frame)
+            frame = requestAnimationFrame(() => {
+              frame = 0;
+              setPending({ ...current });
+            });
+        }
+      }
+    } catch (e) {
+      if (recover) setRestore(() => recover);
+      throw e;
+    } finally {
+      cancelAnimationFrame(frame);
+      setPending(undefined);
+    }
   }
   const warning = error && <p role="alert">{error}</p>;
   return (
@@ -354,11 +426,29 @@ export function Live() {
                 </details>
               )}
               {!plan && !edit && warning}
+              {restore && !busy && (
+                <button
+                  className="restore"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "恢复上一次的问题和引用？会替换当前输入框中的草稿。",
+                      )
+                    ) {
+                      restore();
+                      setRestore(undefined);
+                      report("");
+                    }
+                  }}
+                >
+                  恢复上一次提问
+                </button>
+              )}
               <Conversation
                 visible={!setup}
                 entries={entries}
                 save={() => {}}
-                remote={{ remember, prepare, busy }}
+                remote={{ remember, prepare, busy, pending }}
               />
               <div className="sub">
                 <h3>已确认的记忆</h3>
@@ -483,22 +573,7 @@ export function Live() {
                     <button
                       className="solid"
                       disabled={busy || !!error}
-                      onClick={() =>
-                        perform(async () => {
-                          replace(
-                            await api<Workspace>("turn", {
-                              ...plan.input,
-                              key: plan.key,
-                              version: plan.version,
-                              consent: true,
-                            }),
-                          );
-                          plan.clear();
-                          choose([]);
-                          includeBackground(false);
-                          setPlan(undefined);
-                        })
-                      }
+                      onClick={() => perform(() => sendTurn(plan))}
                     >
                       {busy ? "X 正在思考…" : "允许本次推理并保存"}
                     </button>

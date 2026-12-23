@@ -4,7 +4,13 @@ export type Item = {
   tags: string[];
   paused?: boolean;
 };
+export type Activity = {
+  kind: "stage" | "update" | "tool" | "writing" | "done";
+  text: string;
+  ms: number;
+};
 export type Entry = {
+  activity?: Activity[];
   id: string;
   topic: string;
   text: string;

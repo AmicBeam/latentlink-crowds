@@ -26,6 +26,9 @@ class Store:
                 seq INTEGER PRIMARY KEY, id TEXT UNIQUE, topic TEXT, role TEXT,
                 text TEXT, refs TEXT, created INTEGER);
             CREATE INDEX IF NOT EXISTS by_topic ON messages(topic,seq);
+            CREATE TABLE IF NOT EXISTS activities(
+                message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                steps TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS facts(
                 id TEXT, revision INTEGER, source TEXT REFERENCES messages(id),
                 text TEXT, created INTEGER, PRIMARY KEY(id,revision));
@@ -103,8 +106,16 @@ class Store:
 
     def read(self):
         with self.db() as db:
+            activity = {
+                row[0]: json.loads(row[1])
+                for row in db.execute("SELECT message,steps FROM activities")
+            }
             entries = [
-                {**dict(r), "refs": json.loads(r["refs"])}
+                {
+                    **dict(r),
+                    "refs": json.loads(r["refs"]),
+                    **({"activity": activity[r["id"]]} if r["id"] in activity else {}),
+                }
                 for r in db.execute("SELECT * FROM messages ORDER BY seq")
             ]
             facts = [
@@ -228,7 +239,16 @@ class Store:
             )
             return topic, payload, epoch
 
-    def finish(self, device, key, topic, epoch, question, refs, answer):
+    def active(self, device, key, epoch):
+        with self.db() as db:
+            return self.authenticated(db, device) and bool(
+                db.execute(
+                    "SELECT 1 FROM requests,policy WHERE id=? AND device=? AND state='running' AND epoch=?",
+                    (key, device, epoch),
+                ).fetchone()
+            )
+
+    def finish(self, device, key, topic, epoch, question, refs, answer, activity=None):
         with self.db() as db:
             current = db.execute("SELECT epoch FROM policy").fetchone()[0]
             valid = bool(answer) and epoch == current and self.authenticated(db, device)
@@ -243,10 +263,11 @@ class Store:
                 ("user", question, refs),
                 ("assistant", answer, []),
             ]:
+                message = str(uuid.uuid4())
                 db.execute(
                     "INSERT INTO messages(id,topic,role,text,refs,created) VALUES(?,?,?,?,?,?)",
                     (
-                        str(uuid.uuid4()),
+                        message,
                         topic,
                         role,
                         text,
@@ -254,6 +275,11 @@ class Store:
                         int(time.time()),
                     ),
                 )
+                if activity and role == "assistant":
+                    db.execute(
+                        "INSERT INTO activities VALUES (?,?)",
+                        (message, json.dumps(activity)),
+                    )
             return True
 
 
