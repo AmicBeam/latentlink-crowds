@@ -46,6 +46,20 @@ class Agreement(unittest.TestCase):
                      action=action)
         cla.run(event, 2)
 
+    def test_request_uses_only_matching_open_heads(self):
+        request = dict(event="pull_request", head_sha="abc", head_repository={"id": 9})
+        pulls = [dict(number=i, state=state, base=dict(ref=base),
+                      head=dict(sha=sha, repo=dict(id=repo)))
+                 for i, (state, base, sha, repo) in enumerate([
+                     ("closed", "main", "abc", 9), ("open", "dev", "abc", 9),
+                     ("open", "main", "abc", 9), ("open", "main", "other", 9),
+                     ("open", "main", "abc", 8)])]
+        with patch.object(cla, "api", return_value=pulls) as lookup, patch.object(cla, "run") as run:
+            cla.run_request(dict(request, event="push"))
+            cla.run_request(request)
+            lookup.assert_called_once_with("commits/abc/pulls?per_page=100&page=1")
+            run.assert_called_once_with({}, 2)
+
     def test_documents(self):
         cla.verify_documents()
         for name in ["CONTRIBUTING.md", "CONTRIBUTING.zh-CN.md"]:
