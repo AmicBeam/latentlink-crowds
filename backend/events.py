@@ -36,7 +36,15 @@ def consume(notifications, emit):
             suffix = "开始" if started else "结束"
             if state in ("failed", "declined", "cancelled"):
                 suffix = "未成功"
-            emit("tool", TOOLS[item.type] + " · " + suffix)
+            label = TOOLS[item.type]
+            if item.type == "dynamicToolCall":
+                label = {
+                    "read_skill": "读取个人 Skill",
+                    "run_script": "运行沙箱脚本",
+                    "read_github": "查看 GitHub 仓库",
+                    "read_material": "查阅话题附件",
+                }.get(getattr(item, "tool", None), label)
+            emit("tool", label + " · " + suffix)
         elif item.type == "agentMessage":
             phase = item.phase.value if item.phase else None
             if phase in ("commentary", "partial_answer"):

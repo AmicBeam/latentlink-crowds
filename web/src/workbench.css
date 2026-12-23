@@ -627,3 +627,34 @@
   display: block;
   margin-top: 8px;
 }
+.toolSettings summary {
+  font-weight: 600;
+}
+.toolSettings select,
+.toolSettings textarea {
+  display: block;
+  width: 100%;
+  margin: 5px 0 12px;
+  background: white;
+  border: 1px solid #ccdcd9;
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 14px;
+}
+.toolSettings .installed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  border-bottom: 1px solid #dbe9e5;
+  padding: 6px 0;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.toolSettings .installed button {
+  flex: none;
+  color: #a04a36;
+}
+.toolSettings .installed small {
+  margin: 0;
+}

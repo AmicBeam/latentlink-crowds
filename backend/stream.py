@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from time import monotonic
 
-from . import attachments
+from . import attachments, workspace
 from .store import Conflict
 
 
@@ -19,12 +19,14 @@ async def events(payload):
         "--stream",
         cwd=Path(__file__).resolve().parents[1],
         env={
-            k: os.environ[k] for k in ("HOME", "PATH", "X_AUTH_FILE") if k in os.environ
+            k: os.environ[k]
+            for k in ("HOME", "PATH", "X_AUTH_FILE", "X_WORKSPACE_KEY")
+            if k in os.environ
         },
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
-        limit=1024 * 1024,
+        limit=10 * 1024 * 1024,
     )
     try:
         proc.stdin.write(json.dumps(payload).encode())
@@ -72,6 +74,7 @@ async def response(store, device, key, topic, epoch, body, source):
     try:
         yield step("stage", "已整理本轮材料")
         result = None
+        exports = []
         async with asyncio.timeout(110):
             try:
                 async for kind, text in source:
@@ -79,6 +82,8 @@ async def response(store, device, key, topic, epoch, body, source):
                         raise Conflict("授权或资料已变化，本轮已停止。")
                     if kind == "result":
                         result = text.strip()
+                    elif kind == "exports":
+                        exports = workspace.unpack(text)
                     elif kind == "delta":
                         yield frame(delta=text)
                     elif kind in ("stage", "writing", "update", "tool"):
@@ -91,7 +96,7 @@ async def response(store, device, key, topic, epoch, body, source):
             yield step("stage", "生成附件")
         outputs = await asyncio.to_thread(attachments.deliver, result, body.output)
         step("done", "回答完成")
-        committed = finish(result, outputs)
+        committed = finish(result, outputs + exports)
         if not committed or not store.authorized(device):
             raise Conflict("授权或资料已变化，请刷新查看。")
         yield frame(workspace=store.read())

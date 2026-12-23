@@ -37,6 +37,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS introduction(
                 id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER, state TEXT, data TEXT);
             INSERT OR IGNORE INTO introduction VALUES(1,0,'new',NULL);
+            CREATE TABLE IF NOT EXISTS personal_tools(
+                name TEXT PRIMARY KEY, kind TEXT NOT NULL, content TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS policy(epoch INTEGER NOT NULL);
             INSERT INTO policy SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM policy);
             """
@@ -151,7 +153,7 @@ class Store:
             db.execute(
                 "UPDATE introduction SET revision=revision+1,state='new',data=NULL"
             )
-            for table in ("files", "facts", "messages", "requests"):
+            for table in ("files", "facts", "messages", "requests", "personal_tools"):
                 db.execute("DELETE FROM " + table)
 
     @staticmethod
@@ -258,6 +260,7 @@ class Store:
         media=None,
         *,
         new_topic=False,
+        tools=False,
     ):
         with self.db() as db:
             if not self.authenticated(db, device):
@@ -304,6 +307,12 @@ class Store:
                 (key, topic, now, device),
             )
             attachments.claim(db, payload, key)
+            if tools:
+                from .workspace import prepare
+
+                payload["_workspace"] = prepare(
+                    db, topic, key, refs, payload, bool(media and media["temporary"])
+                )
             return topic, payload, epoch
 
     def active(self, device, key, epoch):

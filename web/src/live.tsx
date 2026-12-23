@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
+import { PersonalTools } from "./personal-tools";
 import { TopicRail } from "./workbench";
 import {
   Brain,
@@ -604,7 +605,10 @@ export function Live() {
                     }
                   >
                     <h3>会话附件</h3>
-                    <p>下载或点 ＋ 再次附加。过期文件无法重新发送。</p>
+                    <p>
+                      同话题可回查有效附件和脚本。切换话题时可点 ＋
+                      再次附加。结果文件默认保留 7 天。
+                    </p>
                     <input
                       className="deskSearch"
                       aria-label="查找附件"
@@ -643,6 +647,10 @@ export function Live() {
                       (panel === "settings" ? " chosen" : "")
                     }
                   >
+                    {!collapsed &&
+                      (panel === "settings" || window.innerWidth < 980) && (
+                        <PersonalTools api={api} disabled={busy} />
+                      )}
                     <h3>飞书与设备</h3>
                     {!bot && <p>独立飞书机器人尚未配置。</p>}
                     {bot === "setup" && (
@@ -798,7 +806,7 @@ export function Live() {
                         onClick={() => {
                           if (
                             confirm(
-                              "清空此个人空间全部对话、附件、记忆与个人资料？所有绑定设备均受影响。已发往模型的内容无法收回。",
+                              "清空此个人空间全部对话、附件、记忆、个人资料、工具和已存凭据？所有绑定设备均受影响。已发往模型的内容无法收回。",
                             )
                           )
                             void perform(async () => {

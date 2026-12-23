@@ -13,7 +13,7 @@ import "./attachments.css";
 
 export type Media = { files: string[]; temporary: boolean; output: string };
 const allowed =
-  ".png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.md,.csv,.json,.log,.py,.ts,.js,.yaml,.yml,.xml,.html,.css,.sql,.toml,.srt";
+  ".png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.md,.csv,.json,.log,.py,.sh,.ts,.js,.yaml,.yml,.xml,.html,.css,.sql,.toml,.srt";
 export const formats: Record<string, string> = {
   "": "对话回复",
   md: "Markdown 文档",
@@ -125,7 +125,7 @@ export function Files({
                   <X size={17} />
                 </button>
               )}
-              {!expired && again && (
+              {!expired && again && !f.name.endsWith(".xlsx") && (
                 <button
                   type="button"
                   title="再次附加到输入框"

@@ -378,8 +378,8 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
       </form>
       {remote && (
         <p className="attachmentHint">
-          发送即交给远程 Codex，问答保存在个人空间。附件选中即上传，草稿暂存 30
-          分钟。
+          问题交给远程 Codex。同话题可读取有效附件，脚本离线执行。上传草稿暂存
+          30 分钟。
         </p>
       )}
       <p className="chatNote">

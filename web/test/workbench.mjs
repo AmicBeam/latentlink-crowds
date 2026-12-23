@@ -105,6 +105,15 @@ for i in range(28):
   await page.locator(".sidePane input[type=checkbox]").first().check();
   await click("附件");
   await click("设置");
+  await page.getByText("个人工具与凭据", { exact: true }).click();
+  await page.getByLabel("工具名").fill("demo");
+  await page.getByLabel("SKILL.md 正文").fill("测试 Skill");
+  await click("保存并启用");
+  await page.getByText("demo", { exact: true }).waitFor();
+  page.once("dialog", (d) => d.accept());
+  await click("移除");
+  await page.getByText("已移除", { exact: true }).waitFor();
+  await page.getByText("个人工具与凭据", { exact: true }).click();
   await page.locator(".bot-pair summary").click();
   await page.getByLabel("飞书绑定编号").waitFor();
   await click("记忆 · 1");

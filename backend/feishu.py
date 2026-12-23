@@ -17,7 +17,8 @@ from .store import Conflict, Store, digest
 
 
 class Binding:
-    def __init__(self, store, app_id, model=None):
+    def __init__(self, store, app_id, model=None, *, tools=False):
+        self.tools = tools
         self.model = model
         if not re.fullmatch(r"cli_[a-zA-Z0-9]+", app_id):
             raise ValueError("Invalid X_FEISHU_APP_ID")
@@ -132,14 +133,32 @@ class Binding:
         try:
             key = str(uuid4())
             topic, payload, epoch = self.store.start(
-                device, key, question, [], [], None, selection, new_topic=new_topic
+                device,
+                key,
+                question,
+                [],
+                [],
+                None,
+                selection,
+                new_topic=new_topic,
+                tools=self.tools,
             )
             try:
                 answer = self.model(payload)
             except (RuntimeError, OSError, subprocess.SubprocessError):
                 answer = None
-            if not self.store.finish(device, key, topic, epoch, question, [], answer):
+            outputs = payload.get("_outputs", [])
+            try:
+                saved = self.store.finish(
+                    device, key, topic, epoch, question, [], answer, outputs=outputs
+                )
+            except Conflict:
+                self.store.finish(device, key, topic, epoch, question, [], None)
+                raise
+            if not saved:
                 return "本次回答失败或授权已变化，未保存问答。请稍后再试。"
+            if outputs:
+                answer += "\n\n生成的文件可在 X 网页主会话下载。"
             return (
                 answer
                 if len(answer) <= 3000
@@ -170,7 +189,7 @@ def main():
         secret = os.environ["X_FEISHU_APP_SECRET"]
     if not secret.strip():
         raise ValueError("Missing bot credentials")
-    binding = Binding(Store(os.environ["X_DB"]), app_id, model=generate)
+    binding = Binding(Store(os.environ["X_DB"]), app_id, model=generate, tools=True)
     client = (
         lark.Client.builder()
         .app_id(app_id)

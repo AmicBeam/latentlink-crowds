@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
-from . import attachments, feishu_config, profile, stream
+from . import attachments, feishu_config, personal_tools, profile, stream, workspace
 from .feishu import Binding
 from .store import Conflict, Store, digest
 
@@ -95,12 +95,17 @@ def generate(payload):
         timeout=110,
         check=True,
         env={
-            k: os.environ[k] for k in ("HOME", "PATH", "X_AUTH_FILE") if k in os.environ
+            k: os.environ[k]
+            for k in ("HOME", "PATH", "X_AUTH_FILE", "X_WORKSPACE_KEY")
+            if k in os.environ
         },
     )
     if not result.stdout.strip():
         raise RuntimeError("No response")
-    return result.stdout.strip()
+    answer, exports = json.loads(result.stdout)
+    if exports:
+        payload["_outputs"] = workspace.unpack(exports)
+    return answer
 
 
 def create_app(path=None, origin=None, model=generate, event_source=None):
@@ -187,6 +192,41 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     def require(req):
         if not store.authorized(req.state.device):
             raise HTTPException(401, "请先绑定这台设备")
+
+    @app.get("/api/tools")
+    def list_tools(req: Request):
+        require(req)
+        with store.db() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT name,kind FROM personal_tools ORDER BY kind,name"
+                )
+            ]
+
+    @app.post("/api/tools")
+    def install_tool(req: Request, body: personal_tools.Install):
+        require(req)
+        if not secure and body.kind == "github":
+            raise Conflict("凭据只能在 HTTPS 工作台配置")
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401)
+            personal_tools.install(db, body)
+        return {"ok": True}
+
+    @app.post("/api/tools/remove")
+    def remove_tool(req: Request, body: personal_tools.Identity):
+        require(req)
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401)
+            db.execute(
+                "DELETE FROM personal_tools WHERE name=? AND kind=?",
+                (body.name, body.kind),
+            )
+            db.execute("UPDATE policy SET epoch=epoch+1")
+        return {"ok": True}
 
     @app.post("/api/files")
     async def file_upload(req: Request):
@@ -407,6 +447,7 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             body.selection(),
             body.media(),
             new_topic=body.new_topic,
+            tools=model is generate and event_source is None,
         )
         if req.headers.get("accept") == "application/x-ndjson":
 
@@ -444,7 +485,8 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
                 body.refs,
                 result,
                 temporary=body.temporary,
-                outputs=attachments.deliver(result, body.output),
+                outputs=attachments.deliver(result, body.output)
+                + context.get("_outputs", []),
             )
         except Conflict:
             store.finish(device, key, topic, epoch, body.question, body.refs, None)

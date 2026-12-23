@@ -27,6 +27,7 @@ TYPES = {
     "json",
     "log",
     "py",
+    "sh",
     "ts",
     "js",
     "yaml",
