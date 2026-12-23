@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, History, Quote, Search, X } from "lucide-react";
+import { AttachmentPanel, Files, useFiles, type Media } from "./attachments";
 import { Reply, CopyReply, Progress } from "./reply";
 import { appendEntry, type Entry, type Activity } from "./model";
 
@@ -18,10 +19,12 @@ function Body({ item }: { item: Entry }) {
 }
 export type Remote = {
   pending?: Pending;
+  refresh: () => void;
   prepare: (
     question: string,
     refs: string[],
     clear: () => (() => void) | void,
+    media: Media,
   ) => void;
   remember: (entry: Entry) => void;
   busy: boolean;
@@ -34,7 +37,9 @@ type Props = {
 };
 
 export function Conversation({ visible, entries, save, remote }: Props) {
+  const files = useFiles();
   const [draft, write] = useState("");
+  const canSend = !!draft.trim() || files.items.length > 0;
   const [refs, link] = useState<string[]>([]);
   const [query, search] = useState("");
   const [preview, show] = useState<Entry>();
@@ -174,6 +179,12 @@ export function Conversation({ visible, entries, save, remote }: Props) {
               <Progress steps={entry.activity} />
             ) : null}
             <Body item={entry} />
+            <Files
+              items={entry.files}
+              refresh={remote?.refresh}
+              again={remote ? files.again : undefined}
+              busy={remote?.busy || files.loading}
+            />
           </section>
         ))}
         {pending && (
@@ -195,19 +206,40 @@ export function Conversation({ visible, entries, save, remote }: Props) {
       </div>
       <form
         className="compose"
+        onDragOver={(e) => {
+          if (remote) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (remote && e.dataTransfer.files.length) {
+            e.preventDefault();
+            if (!remote.busy) void files.add(e.dataTransfer.files);
+          }
+        }}
+        onPaste={(e) => {
+          if (remote && e.clipboardData.files.length) {
+            e.preventDefault();
+            if (!remote.busy) void files.add(e.clipboardData.files);
+          }
+        }}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!draft.trim() || missing || remote?.busy) return;
+          if (!canSend || missing || remote?.busy || files.loading) return;
           if (remote) {
-            remote.prepare(draft.trim(), refs, () => {
-              const sent = draft;
-              link([]);
-              write("");
-              return () => {
-                write(sent);
-                link(refs);
-              };
-            });
+            remote.prepare(
+              draft.trim() || "请查看这些附件并概括要点。",
+              refs,
+              () => {
+                files.clear();
+                const sent = draft;
+                link([]);
+                write("");
+                return () => {
+                  write(sent);
+                  link(refs);
+                };
+              },
+              files.media,
+            );
             return;
           }
           save(appendEntry(entries, draft.trim(), refs, crypto.randomUUID()));
@@ -215,6 +247,7 @@ export function Conversation({ visible, entries, save, remote }: Props) {
           write("");
         }}
       >
+        {remote && <AttachmentPanel state={files} busy={remote.busy} />}
         <div className="chips">{refs.map((id) => chip(id, true))}</div>
         <textarea
           aria-label="主会话输入"
@@ -250,18 +283,24 @@ export function Conversation({ visible, entries, save, remote }: Props) {
           </button>
           <button
             type="submit"
-            disabled={!draft.trim() || missing || remote?.busy}
+            disabled={!canSend || missing || remote?.busy || files.loading}
           >
             {remote ? (remote.busy ? "处理中" : "预览发送") : "本地发送"}{" "}
             <ArrowUp size={17} />
           </button>
         </div>
       </form>
+      {remote && (
+        <p className="attachmentHint">
+          支持粘贴、拖放图片或文件 · 选中即上传到个人服务器，草稿暂存 30
+          分钟。每轮最多 4 份，单份 8 MiB，合计 16 MiB。
+        </p>
+      )}
       <p className="chatNote">
         {missing
           ? "请先移除已失效的引用。"
           : remote
-            ? "不引用时开启新话题，引用同一话题时接续最近 8 条消息。"
+            ? "引用同一话题时接续最近 8 条消息。点附件旁的 ＋ 可再次附加原件。"
             : "仅记录在本机，尚未接入 AI。请使用测试内容。"}
       </p>
       <dialog ref={dialog} aria-labelledby="refTitle" className="refDialog">
@@ -276,6 +315,7 @@ export function Conversation({ visible, entries, save, remote }: Props) {
         {preview ? (
           <>
             <Body item={preview} />
+            <Files items={preview.files} />
             {choose(preview)}
           </>
         ) : (
@@ -306,6 +346,7 @@ export function Conversation({ visible, entries, save, remote }: Props) {
                 {items.map((m) => (
                   <div key={m.id} className="quoteRow">
                     <Body item={m} />
+                    <Files items={m.files} />
                     {choose(m)}
                   </div>
                 ))}

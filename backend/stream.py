@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from time import monotonic
 
+from . import attachments
 from .store import Conflict
 
 
@@ -54,9 +55,18 @@ async def response(store, device, key, topic, epoch, body, source):
             steps.append(entry)
         return frame(step=entry)
 
-    def finish(answer):
+    def finish(answer, outputs=()):
         return store.finish(
-            device, key, topic, epoch, body.question, body.refs, answer, steps
+            device,
+            key,
+            topic,
+            epoch,
+            body.question,
+            body.refs,
+            answer,
+            steps,
+            body.temporary,
+            outputs,
         )
 
     try:
@@ -77,8 +87,11 @@ async def response(store, device, key, topic, epoch, body, source):
                 await source.aclose()
         if not result:
             raise RuntimeError("Empty answer")
+        if body.output:
+            yield step("stage", "生成附件")
+        outputs = await asyncio.to_thread(attachments.deliver, result, body.output)
         step("done", "回答完成")
-        committed = finish(result)
+        committed = finish(result, outputs)
         if not committed or not store.authorized(device):
             raise Conflict("授权或资料已变化，请刷新查看。")
         yield frame(workspace=store.read())

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
 import { Conversation, type Pending } from "./conversation";
-import type { Entry } from "./model";
+import { Files, formats, type Media } from "./attachments";
+import type { Entry, Attachment } from "./model";
 import "./live.css";
 import { Introduction, type Intro, type Profile } from "./introduction";
 
@@ -13,7 +14,7 @@ type Fact = {
   created: number;
 };
 type Workspace = { entries: Entry[]; facts: Fact[] };
-type Input = {
+type Input = Partial<Media> & {
   personal?: { revision: number; style: boolean; background: boolean };
   question: string;
   refs: string[];
@@ -25,6 +26,7 @@ type Plan = {
     明确引用: { role: string; text: string }[];
     已确认的当前记忆: string[];
     当前问题: string;
+    附件?: Attachment[];
     本轮个人资料?: Record<string, string>;
   };
   version: string;
@@ -159,6 +161,7 @@ export function Live() {
     question: string,
     refs: string[],
     clear: () => (() => void) | void,
+    media?: Media,
     withGoal = false,
   ) {
     const useBackground = withGoal || background;
@@ -166,7 +169,13 @@ export function Live() {
       intro?.profile && (style || useBackground)
         ? { revision: intro.revision, style, background: useBackground }
         : undefined;
-    const input = { question, refs, facts: withGoal ? [] : selected, personal };
+    const input = {
+      question,
+      refs,
+      facts: withGoal ? [] : selected,
+      personal,
+      ...media,
+    };
     void perform(async () => {
       const preview = await api<Pick<Plan, "payload" | "version">>(
         "preview",
@@ -380,6 +389,7 @@ export function Live() {
                             "针对我的近期目标，请指出最值得先解决的问题，并给出一个现在能做的具体步骤。",
                             [],
                             () => {},
+                            undefined,
                             true,
                           )
                         }
@@ -448,7 +458,13 @@ export function Live() {
                 visible={!setup}
                 entries={entries}
                 save={() => {}}
-                remote={{ remember, prepare, busy, pending }}
+                remote={{
+                  remember,
+                  prepare,
+                  busy,
+                  pending,
+                  refresh: () => void perform(reload),
+                }}
               />
               <div className="sub">
                 <h3>已确认的记忆</h3>
@@ -503,7 +519,7 @@ export function Live() {
                 onClick={() => {
                   if (
                     confirm(
-                      "清空此个人空间全部对话、记忆与个人资料？所有绑定设备均受影响。已发往模型的内容无法收回。",
+                      "清空此个人空间全部对话、附件、记忆与个人资料？所有绑定设备均受影响。已发往模型的内容无法收回。",
                     )
                   )
                     void perform(async () => {
@@ -549,6 +565,25 @@ export function Live() {
                             ),
                           )}
                         </>
+                      )}
+                      {plan.payload.附件 && (
+                        <>
+                          <h4>本轮附件</h4>
+                          <p>
+                            图片发送最长边 2048
+                            像素的预览图。文档只发送提取的正文。
+                            {plan.input.temporary
+                              ? "本轮结束后删除上传的原件。"
+                              : "上传的原件保留 7 天。"}
+                            问答中引用的内容仍会保留。
+                          </p>
+                          <Files items={plan.payload.附件} preview />
+                        </>
+                      )}
+                      {plan.input.output && (
+                        <p className="delivery">
+                          随回复生成{formats[plan.input.output]}，保留 7 天。
+                        </p>
                       )}
                       <h4>当前问题</h4>
                       <p>{plan.input.question}</p>

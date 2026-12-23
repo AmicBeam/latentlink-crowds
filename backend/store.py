@@ -9,9 +9,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-
-class Conflict(Exception):
-    pass
+from . import attachments
+from .errors import Conflict
 
 
 class Store:
@@ -19,7 +18,8 @@ class Store:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self.db() as db:
-            db.executescript("""
+            db.executescript(
+                """
             CREATE TABLE IF NOT EXISTS devices(
                 digest TEXT PRIMARY KEY, code TEXT UNIQUE, approved INTEGER, expires INTEGER);
             CREATE TABLE IF NOT EXISTS messages(
@@ -39,7 +39,9 @@ class Store:
             INSERT OR IGNORE INTO introduction VALUES(1,0,'new',NULL);
             CREATE TABLE IF NOT EXISTS policy(epoch INTEGER NOT NULL);
             INSERT INTO policy SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM policy);
-            """)
+            """
+                + attachments.SCHEMA
+            )
 
     @contextmanager
     def db(self):
@@ -110,9 +112,11 @@ class Store:
                 row[0]: json.loads(row[1])
                 for row in db.execute("SELECT message,steps FROM activities")
             }
+            linked = attachments.entries(db)
             entries = [
                 {
                     **dict(r),
+                    **({"files": linked[r["id"]]} if r["id"] in linked else {}),
                     "refs": json.loads(r["refs"]),
                     **({"activity": activity[r["id"]]} if r["id"] in activity else {}),
                 }
@@ -147,11 +151,11 @@ class Store:
             db.execute(
                 "UPDATE introduction SET revision=revision+1,state='new',data=NULL"
             )
-            for table in ("facts", "messages", "requests"):
+            for table in ("files", "facts", "messages", "requests"):
                 db.execute("DELETE FROM " + table)
 
     @staticmethod
-    def context(db, question, refs, facts, selection=None):
+    def context(db, question, refs, facts, selection=None, media=None, device=None):
         refs = list(dict.fromkeys(refs))
         rows = [
             db.execute("SELECT * FROM messages WHERE id=?", (ref,)).fetchone()
@@ -194,20 +198,30 @@ class Store:
         raw = json.dumps(payload, ensure_ascii=False)
         if len(raw) > 32000:
             raise Conflict("上下文过长，请减少引用或另起问题")
+        if media:
+            if media["files"]:
+                payload["附件"] = attachments.preview(db, device, media["files"])
+            if media["output"]:
+                payload["交付格式"] = media["output"]
+            raw = json.dumps([payload, media["temporary"]], ensure_ascii=False)
         epoch = db.execute("SELECT epoch FROM policy").fetchone()[0]
         return topic, payload, digest(str(epoch) + raw), epoch
 
-    def preview(self, question, refs, facts, selection=None):
+    def preview(self, question, refs, facts, selection=None, media=None, device=None):
         with self.db() as db:
-            _, payload, version, _ = self.context(db, question, refs, facts, selection)
+            _, payload, version, _ = self.context(
+                db, question, refs, facts, selection, media, device
+            )
             return {"payload": payload, "version": version}
 
-    def start(self, device, key, question, refs, facts, version, selection=None):
+    def start(
+        self, device, key, question, refs, facts, version, selection=None, media=None
+    ):
         with self.db() as db:
             if not self.authenticated(db, device):
                 raise Conflict("请重新绑定设备")
             topic, payload, current, epoch = self.context(
-                db, question, refs, facts, selection
+                db, question, refs, facts, selection, media, device
             )
             if current != version:
                 raise Conflict("上下文发生变化，请重新预览")
@@ -237,6 +251,7 @@ class Store:
                 "INSERT INTO requests VALUES (?,?,'running',?,?)",
                 (key, topic, now, device),
             )
+            attachments.claim(db, payload, key)
             return topic, payload, epoch
 
     def active(self, device, key, epoch):
@@ -248,7 +263,19 @@ class Store:
                 ).fetchone()
             )
 
-    def finish(self, device, key, topic, epoch, question, refs, answer, activity=None):
+    def finish(
+        self,
+        device,
+        key,
+        topic,
+        epoch,
+        question,
+        refs,
+        answer,
+        activity=None,
+        temporary=False,
+        outputs=(),
+    ):
         with self.db() as db:
             current = db.execute("SELECT epoch FROM policy").fetchone()[0]
             valid = bool(answer) and epoch == current and self.authenticated(db, device)
@@ -258,6 +285,7 @@ class Store:
                 ("done" if valid else "discarded", key, topic, device),
             )
             if change.rowcount != 1 or not valid:
+                db.execute("DELETE FROM files WHERE ticket=?", (key,))
                 return False
             for role, text, links in [
                 ("user", question, refs),
@@ -275,6 +303,10 @@ class Store:
                         int(time.time()),
                     ),
                 )
+                if role == "user":
+                    attachments.commit(db, key, message, temporary, [])
+                elif outputs:
+                    attachments.commit(db, key, message, False, outputs)
                 if activity and role == "assistant":
                     db.execute(
                         "INSERT INTO activities VALUES (?,?)",

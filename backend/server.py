@@ -1,11 +1,15 @@
 """Personal demo front door. Start as a single worker, loopback only."""
 
+import asyncio
 import json
 import os
 import subprocess
 import sys
+import time
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import quote, unquote
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -14,7 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import profile, stream
+from . import attachments, profile, stream
 from .feishu import Binding
 from .store import Conflict, Store, digest
 
@@ -36,6 +40,18 @@ class Preview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     personal: Selection | None = None
     question: Text
+    files: list[Ref] = Field(default_factory=list, max_length=4)
+    output: Literal["", "png", "txt", "md", "csv"] = ""
+    temporary: bool = False
+
+    def media(self):
+        if self.files or self.output:
+            return {
+                "files": self.files,
+                "output": self.output,
+                "temporary": self.temporary,
+            }
+        return None
 
     refs: list[Ref] = Field(max_length=6)
     facts: list[Ref] = Field(max_length=6)
@@ -88,23 +104,46 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     origin = origin or os.environ.get("X_ORIGIN", "http://127.0.0.1:8765")
     secure = origin.startswith("https://")
     cookie = "__Host-llx" if secure else "llx-dev"
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    def cleanup():
+        with store.db() as db:
+            attachments.prune(db)
+
+    async def ticker():
+        while True:
+            await asyncio.sleep(60)
+            await asyncio.to_thread(cleanup)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        cleanup()
+        task = asyncio.create_task(ticker())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def protect(req: Request, call_next):
         if req.headers.get("host") != origin.split("://")[1]:
             return Response(status_code=400)
         if req.url.path.startswith("/api/"):
+            upload = req.url.path == "/api/files" and req.method == "POST"
             if req.method != "GET" and (
                 req.headers.get("origin") != origin
-                or req.headers.get("content-type") != "application/json"
+                or req.headers.get("content-type")
+                != ("application/octet-stream" if upload else "application/json")
             ):
                 return Response(status_code=403)
             size = req.headers.get("content-length", "0")
             if (
                 not size.isdecimal()
-                or len(size) > 6
-                or int(size) > 32000
+                or len(size) > 8
+                or int(size) > (attachments.LIMIT if upload else 32000)
                 or "transfer-encoding" in req.headers
             ):
                 return Response(status_code=413)
@@ -131,6 +170,79 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     def require(req):
         if not store.authorized(req.state.device):
             raise HTTPException(401, "请先绑定这台设备")
+
+    @app.post("/api/files")
+    async def file_upload(req: Request):
+        require(req)
+        name = unquote(req.headers.get("x-file-name", "")).strip()
+        raw = await req.body()
+        return await asyncio.to_thread(
+            attachments.upload, store, req.state.device, name, raw
+        )
+
+    @app.get("/api/files/{fid}")
+    def file_read(req: Request, fid: UUID, preview: bool = False):
+        require(req)
+        with store.db() as db:
+            row = db.execute(
+                "SELECT name,raw,picture FROM files WHERE id=? AND (owner=? OR message IS NOT NULL) AND expires>? AND raw IS NOT NULL",
+                (str(fid), req.state.device, time.time()),
+            ).fetchone()
+            if not row or (preview and not row["picture"]):
+                raise HTTPException(404, "附件不存在或已过期")
+            if preview:
+                return Response(
+                    row["picture"],
+                    media_type="image/png"
+                    if row["picture"].startswith(b"\x89PNG")
+                    else "image/jpeg",
+                )
+            return Response(
+                row["raw"],
+                media_type="application/octet-stream",
+                headers={
+                    "Content-Disposition": "attachment; filename*=UTF-8''"
+                    + quote(row["name"], safe="")
+                },
+            )
+
+    @app.post("/api/files/{fid}/attach")
+    def reattach(req: Request, fid: UUID):
+        require(req)
+        with store.db() as db:
+            row = db.execute(
+                "SELECT name,raw FROM files WHERE id=? AND message IS NOT NULL AND expires>? AND raw IS NOT NULL",
+                (str(fid), time.time()),
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, "附件不存在或已过期")
+            epoch = db.execute("SELECT epoch FROM policy").fetchone()[0]
+        return attachments.upload(
+            store, req.state.device, row["name"], row["raw"], epoch
+        )
+
+    @app.post("/api/files/{fid}/remove")
+    def file_remove(req: Request, fid: UUID):
+        require(req)
+        with store.db() as db:
+            row = db.execute(
+                "SELECT message,ticket FROM files WHERE id=? AND (owner=? OR message IS NOT NULL)",
+                (str(fid), req.state.device),
+            ).fetchone()
+            if row and row["ticket"]:
+                raise Conflict("附件正在使用")
+            if row and row["message"]:
+                db.execute("UPDATE policy SET epoch=epoch+1")
+                db.execute(
+                    "UPDATE files SET raw=NULL,picture=NULL,body=NULL,expires=0 WHERE id=?",
+                    (str(fid),),
+                )
+            else:
+                db.execute(
+                    "DELETE FROM files WHERE id=? AND owner=?",
+                    (str(fid), req.state.device),
+                )
+        return {"ok": True}
 
     @app.get("/api/status")
     def status(req: Request):
@@ -226,7 +338,14 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     @app.post("/api/preview")
     def preview(req: Request, body: Preview):
         require(req)
-        return store.preview(body.question, body.refs, body.facts, body.selection())
+        return store.preview(
+            body.question,
+            body.refs,
+            body.facts,
+            body.selection(),
+            body.media(),
+            req.state.device,
+        )
 
     @app.post("/api/turn")
     def turn(req: Request, body: Turn):
@@ -243,6 +362,7 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             body.facts,
             body.version,
             body.selection(),
+            body.media(),
         )
         if req.headers.get("accept") == "application/x-ndjson":
 
@@ -270,9 +390,22 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             raise HTTPException(
                 502, "模型暂不可用，请稍后再试。未保存本轮对话。"
             ) from None
-        if not store.finish(
-            device, key, topic, epoch, body.question, body.refs, result
-        ):
+        try:
+            saved = store.finish(
+                device,
+                key,
+                topic,
+                epoch,
+                body.question,
+                body.refs,
+                result,
+                temporary=body.temporary,
+                outputs=attachments.deliver(result, body.output),
+            )
+        except Conflict:
+            store.finish(device, key, topic, epoch, body.question, body.refs, None)
+            raise
+        if not saved:
             raise Conflict("授权或记忆发生变化，已丢弃本轮回答")
         require(req)
         return store.read()

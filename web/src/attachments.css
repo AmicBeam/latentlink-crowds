@@ -1,0 +1,140 @@
+.attachmentPanel {
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 10px;
+  padding-bottom: 7px;
+}
+.attachmentTools,
+.attachmentTools label,
+.fileRow,
+.fileRow a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sea);
+}
+.attachmentTools {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.attachmentTools input[hidden] {
+  display: none;
+}
+.attachmentTools label {
+  margin: 0;
+  gap: 3px;
+  min-width: 0;
+}
+.attachmentTools select {
+  width: auto;
+  max-width: 145px;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  border: 0;
+  padding: 5px 0;
+  margin: 0;
+  cursor: pointer;
+}
+.attachmentTools select,
+.attachmentTools button,
+.attachmentPanel label.inline {
+  font-size: 13px;
+}
+.attachmentPanel label.inline {
+  margin: 8px 0;
+}
+.files {
+  display: grid;
+  gap: 8px;
+  margin: 9px 0;
+}
+.file {
+  border: 1px solid #a8cdc4;
+  border-radius: 13px;
+  background: #f7fcfa;
+  padding: 9px 11px;
+  min-width: 0;
+}
+.fileRow .fileName {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.fileName small,
+.file .cut {
+  display: block;
+  font-size: 12px;
+  color: #516474;
+}
+.file .cut {
+  color: #98501c;
+}
+.fileRow .thumb img {
+  width: 60px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.fileRow button,
+.fileRow a {
+  min-width: 27px;
+  min-height: 30px;
+  justify-content: center;
+}
+.file pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.files .lightbox {
+  width: fit-content;
+  max-width: 95vw;
+  padding: 40px 10px 10px;
+}
+.lightbox img {
+  display: block;
+  max-width: 88vw;
+  max-height: 74dvh;
+  object-fit: contain;
+}
+.live .attachmentHint {
+  font-size: 12px;
+  color: #546679;
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
+.live .delivery {
+  font-size: 14px;
+  color: #18695c;
+  margin: 8px 0;
+}
+@media (max-width: 385px) {
+  .attachmentTools label svg {
+    display: none;
+  }
+  .attachmentTools {
+    gap: 4px;
+  }
+  .attachmentTools select {
+    max-width: 121px;
+  }
+  .fileRow {
+    gap: 4px;
+  }
+}
+.turn.assistant .fileRow:has(.thumb) {
+  flex-wrap: wrap;
+}
+.turn.assistant .thumb {
+  width: 100%;
+}
+.turn.assistant .thumb img {
+  width: 100%;
+  height: auto;
+  max-height: 270px;
+  object-fit: contain;
+}
+.fileRow .thumb img {
+  object-fit: contain;
+}

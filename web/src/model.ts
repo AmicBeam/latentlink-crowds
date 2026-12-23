@@ -9,7 +9,18 @@ export type Activity = {
   text: string;
   ms: number;
 };
+export type Attachment = {
+  id: string;
+  name: string;
+  size: number;
+  expires: number;
+  image: number;
+  expired: number;
+  cut: number;
+  body?: string;
+};
 export type Entry = {
+  files?: Attachment[];
   activity?: Activity[];
   id: string;
   topic: string;
