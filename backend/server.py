@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from . import profile
 from .feishu import Binding
 from .store import Conflict, Store, digest
 
@@ -24,11 +25,23 @@ Text = Annotated[
 Ref = Annotated[str, StringConstraints(pattern=r"^[a-f0-9-]{36}$")]
 
 
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0)
+    style: bool
+    background: bool
+
+
 class Preview(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    personal: Selection | None = None
     question: Text
+
     refs: list[Ref] = Field(max_length=6)
     facts: list[Ref] = Field(max_length=6)
+
+    def selection(self):
+        return self.personal.model_dump() if self.personal else None
 
 
 class Turn(Preview):
@@ -164,6 +177,46 @@ def create_app(path=None, origin=None, model=generate):
         require(req)
         return store.read()
 
+    @app.get("/api/profile")
+    def read_profile(req: Request):
+        require(req)
+        with store.db() as db:
+            return profile.read(db)
+
+    @app.post("/api/profile")
+    def save_profile(req: Request, body: profile.Update):
+        require(req)
+        return profile.update(store, req.state.device, body)
+
+    @app.post("/api/profile/followup")
+    def followup(req: Request, body: profile.Followup):
+        require(req)
+        if not body.consent:
+            raise HTTPException(403, "本次未允许远程推理")
+        # Use the normal concurrency and revocation checks. No conversation is saved.
+        device, key = req.state.device, str(uuid4())
+        preview = store.preview(body.goal, [], [])
+        _, _, epoch = store.start(device, key, body.goal, [], [], preview["version"])
+        try:
+            question = model(
+                {
+                    "当前问题": "初次了解用户。仅根据下方用户原话，用一句中文追问一个能改变下一步建议的具体条件，例如成功标准、限制或已有尝试。不要回答原问题，不要索取身份或隐私。只输出一个简短问句。",
+                    "用户原话": body.goal,
+                }
+            )
+        except (subprocess.SubprocessError, OSError, RuntimeError, UnicodeError):
+            raise HTTPException(502, "暂时无法追问，可以直接补充或跳过。") from None
+        finally:
+            with store.db() as db:
+                db.execute(
+                    "DELETE FROM requests WHERE id=? AND device=?", (key, device)
+                )
+        require(req)
+        with store.db() as db:
+            if db.execute("SELECT epoch FROM policy").fetchone()[0] != epoch:
+                raise Conflict("资料已更新，请刷新页面")
+        return {"question": question[:250]}
+
     @app.post("/api/memory")
     def remember(req: Request, body: Memory):
         require(req)
@@ -173,7 +226,7 @@ def create_app(path=None, origin=None, model=generate):
     @app.post("/api/preview")
     def preview(req: Request, body: Preview):
         require(req)
-        return store.preview(body.question, body.refs, body.facts)
+        return store.preview(body.question, body.refs, body.facts, body.selection())
 
     @app.post("/api/turn")
     def turn(req: Request, body: Turn):
@@ -183,7 +236,13 @@ def create_app(path=None, origin=None, model=generate):
         key = str(body.key)
         device = req.state.device
         topic, context, epoch = store.start(
-            device, key, body.question, body.refs, body.facts, body.version
+            device,
+            key,
+            body.question,
+            body.refs,
+            body.facts,
+            body.version,
+            body.selection(),
         )
         try:
             result = model(context)

@@ -58,6 +58,7 @@ try {
     env,
   });
   await page.reload();
+  await click("跳过，直接开始");
   await page.locator(".compose").waitFor();
   await snap("start");
   async function send(text, expected) {

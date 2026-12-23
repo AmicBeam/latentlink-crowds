@@ -125,6 +125,92 @@ class Personal(unittest.TestCase):
         )
         self.assertEqual(len(self.sent), 1)
 
+    def test_intro_permissions_and_ephemeral_followup(self):
+        self.assertEqual(self.client.get("/api/profile").status_code, 401)
+        self.assertEqual(self.post("profile", revision=0, profile={}).status_code, 401)
+        self.assertEqual(
+            self.post("profile/followup", goal="目标", consent=True).status_code, 401
+        )
+        self.login()
+
+        def read():
+            return self.client.get("/api/profile").json()
+
+        self.assertEqual(read()["state"], "new")
+        self.assertEqual(
+            self.post("profile/followup", goal="目标", consent=False).status_code, 403
+        )
+        self.assertEqual(self.sent, [])
+        self.assertEqual(
+            self.post("profile/followup", goal="目标", consent=True).status_code, 200
+        )
+        self.assertEqual(set(self.sent[0]), {"当前问题", "用户原话"})
+        self.assertEqual(self.db.read()["entries"], [])
+        self.assertEqual(read()["state"], "new")
+        with self.db.db() as db:
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM requests").fetchone()[0], 0
+            )
+        self.assertEqual(
+            self.post("profile", revision=0, profile=None).json()["state"], "skipped"
+        )
+        self.assertEqual(
+            self.post("profile", revision=1, profile={"notify": True}).status_code, 422
+        )
+        self.assertEqual(
+            self.post("profile", revision=1, profile={"name": "A" * 41}).status_code,
+            422,
+        )
+
+    def test_personal_scope_revision_and_forgetting(self):
+        self.login()
+        p = {"name": "小林", "background": "摄影", "goal": "选择设备", "length": "简短"}
+        self.assertEqual(
+            self.post("profile", revision=0, profile=p).json()["revision"], 1
+        )
+        self.assertEqual(
+            self.post("profile", revision=0, profile=None).status_code, 409
+        )
+        self.assertEqual(self.sent, [])
+        self.send("不带资料")
+        self.assertNotIn("本轮个人资料", self.sent[-1])
+        fields = {
+            "question": "哪种",
+            "refs": [],
+            "facts": [],
+            "personal": {"revision": 1, "style": True, "background": False},
+        }
+        preview = self.post("preview", **fields).json()
+        self.assertEqual(preview["payload"]["本轮个人资料"]["篇幅"], "简短")
+        self.assertNotIn("摄影", str(preview))
+        turn = dict(
+            **fields, consent=True, key=str(uuid4()), version=preview["version"]
+        )
+        self.assertEqual(self.post("turn", **turn).status_code, 200)
+        self.assertEqual(self.sent[-1], preview["payload"])
+        fields["personal"]["background"] = True
+        preview = self.post("preview", **fields).json()
+        self.assertIn("摄影", str(preview))
+        self.assertEqual(
+            self.post("profile", revision=1, profile=None).json()["profile"], None
+        )
+        self.assertEqual(
+            self.post(
+                "turn",
+                **fields,
+                consent=True,
+                key=str(uuid4()),
+                version=preview["version"],
+            ).status_code,
+            409,
+        )
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(len(self.db.read()["entries"]), 4)
+        self.post("profile", revision=2, profile=p)
+        self.post("clear")
+        info = self.client.get("/api/profile").json()
+        self.assertEqual(info, {"state": "new", "revision": 4, "profile": None})
+
     def test_clear_rejects_late_reply(self):
         self.login()
         a, _ = self.send("工作")

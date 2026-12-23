@@ -1,0 +1,160 @@
+.live .intro {
+  max-width: 660px;
+  margin: 0 auto;
+}
+.introHead,
+.introActions,
+.introTitle,
+.profileBar,
+.intents {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.introHead,
+.introTitle strong,
+.profileBar button,
+.probe button {
+  color: var(--sea);
+  font-size: 14px;
+  font-weight: 650;
+}
+.intro .steps {
+  display: flex;
+  gap: 5px;
+  margin: 14px 0 22px;
+}
+.intro .steps i {
+  height: 4px;
+  background: #dde5e1;
+  flex: 1;
+  border-radius: 8px;
+}
+.intro .steps .done {
+  background: #1aa58e;
+}
+.live .intro .box {
+  overflow: hidden;
+  padding: clamp(19px, 4vw, 36px);
+}
+.introTitle {
+  margin: -36px -36px 24px;
+  padding: 36px 36px 24px;
+  background: linear-gradient(125deg, #d7f7ed, #f0fcf6);
+}
+.intro h1 {
+  font-size: clamp(23px, 4vw, 31px);
+  letter-spacing: -0.7px;
+  margin-top: 5px;
+  outline: none;
+}
+.introTitle img {
+  width: 24%;
+  margin: -5px 0;
+}
+.intro fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.live .intro p,
+.intro small {
+  color: #526071;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.intro small {
+  display: block;
+  font-size: 13px;
+  margin-top: 9px;
+}
+.intents {
+  justify-content: start;
+  flex-wrap: wrap;
+  margin: 18px 0;
+}
+.intents button {
+  padding: 8px 13px;
+  border: 1px solid #cedbd5;
+  border-radius: 24px;
+}
+.intents button[aria-pressed="true"] {
+  background: #d7f7ed;
+  color: #09564d;
+  border-color: #118874;
+}
+.intro .story,
+.probe {
+  background: #eff8f5;
+  padding: 12px 15px;
+  border-radius: 12px;
+  margin-bottom: 18px;
+  max-height: 155px;
+  overflow: auto;
+}
+.probe small {
+  margin: 0 0 8px;
+}
+.prefs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.intro dl {
+  margin: 0 0 20px;
+}
+.intro dl div {
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  gap: 12px;
+  font-size: 14px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.intro dt {
+  color: #526071;
+}
+.intro dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.introActions {
+  margin-top: 24px;
+}
+.live .profileBar {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  justify-content: flex-start;
+  gap: 8px 18px;
+}
+.profileBar label.inline {
+  margin: 0;
+  font-size: 13px;
+}
+@media (max-width: 580px) {
+  .introTitle img {
+    width: 21%;
+    margin-right: -8px;
+  }
+  .intents {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .intents button {
+    font-size: 13px;
+    padding: 7px 11px;
+  }
+  .intro select {
+    padding-left: 6px;
+  }
+}
+
+@media (max-width: 360px) {
+  .introTitle img {
+    display: none;
+  }
+}

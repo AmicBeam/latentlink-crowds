@@ -31,6 +31,9 @@ class Store:
                 text TEXT, created INTEGER, PRIMARY KEY(id,revision));
             CREATE TABLE IF NOT EXISTS requests(
                 id TEXT PRIMARY KEY, topic TEXT, state TEXT, created INTEGER, device TEXT);
+            CREATE TABLE IF NOT EXISTS introduction(
+                id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER, state TEXT, data TEXT);
+            INSERT OR IGNORE INTO introduction VALUES(1,0,'new',NULL);
             CREATE TABLE IF NOT EXISTS policy(epoch INTEGER NOT NULL);
             INSERT INTO policy SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM policy);
             """)
@@ -130,11 +133,14 @@ class Store:
     def clear(self):
         with self.db() as db:
             db.execute("UPDATE policy SET epoch=epoch+1")
+            db.execute(
+                "UPDATE introduction SET revision=revision+1,state='new',data=NULL"
+            )
             for table in ("facts", "messages", "requests"):
                 db.execute("DELETE FROM " + table)
 
     @staticmethod
-    def context(db, question, refs, facts):
+    def context(db, question, refs, facts, selection=None):
         refs = list(dict.fromkeys(refs))
         rows = [
             db.execute("SELECT * FROM messages WHERE id=?", (ref,)).fetchone()
@@ -170,22 +176,28 @@ class Store:
             "已确认的当前记忆": current,
             "当前问题": question,
         }
+        if selection:
+            from .profile import selected
+
+            payload["本轮个人资料"] = selected(db, **selection)
         raw = json.dumps(payload, ensure_ascii=False)
         if len(raw) > 32000:
             raise Conflict("上下文过长，请减少引用或另起问题")
         epoch = db.execute("SELECT epoch FROM policy").fetchone()[0]
         return topic, payload, digest(str(epoch) + raw), epoch
 
-    def preview(self, question, refs, facts):
+    def preview(self, question, refs, facts, selection=None):
         with self.db() as db:
-            _, payload, version, _ = self.context(db, question, refs, facts)
+            _, payload, version, _ = self.context(db, question, refs, facts, selection)
             return {"payload": payload, "version": version}
 
-    def start(self, device, key, question, refs, facts, version):
+    def start(self, device, key, question, refs, facts, version, selection=None):
         with self.db() as db:
             if not self.authenticated(db, device):
                 raise Conflict("请重新绑定设备")
-            topic, payload, current, epoch = self.context(db, question, refs, facts)
+            topic, payload, current, epoch = self.context(
+                db, question, refs, facts, selection
+            )
             if current != version:
                 raise Conflict("上下文发生变化，请重新预览")
             now = int(time.time())
