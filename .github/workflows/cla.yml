@@ -1,8 +1,8 @@
 name: Contributor agreement
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_run:
+    workflows: ["Request CLA check"]
+    types: [completed]
   issue_comment:
     types: [created]
   workflow_dispatch:

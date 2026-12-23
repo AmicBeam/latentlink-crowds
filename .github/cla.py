@@ -171,14 +171,32 @@ def run(event, number):
         raise
 
 
+def run_request(request):
+    # Trust only GitHub metadata, never PR files, artifacts or caches.
+    if request["event"] != "pull_request":
+        return
+    sha = request["head_sha"]
+    repo_id = request["head_repository"]["id"]
+    page = 1
+    while True:
+        pulls = api(f"commits/{sha}/pulls?per_page=100&page={page}")
+        for pr in pulls:
+            head = pr["head"]
+            if (pr["state"] == "open" and pr["base"]["ref"] == "main" and head["sha"] == sha
+                    and (head["repo"] or {}).get("id") == repo_id):
+                run({}, pr["number"])
+        if len(pulls) < 100:
+            return
+        page += 1
+
+
 if __name__ == "__main__":
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     if payload["repository"]["full_name"] != REPO:
         raise ValueError("Wrong repository")
-    if "comment" in payload:
-        number = payload["issue"]["number"]
-    elif "pull_request" in payload:
-        number = payload["number"]
+    if "workflow_run" in payload:
+        run_request(payload["workflow_run"])
+    elif "comment" in payload:
+        run(payload, int(payload["issue"]["number"]))
     else:
-        number = payload["inputs"]["pr"]
-    run(payload, int(number))
+        run(payload, int(payload["inputs"]["pr"]))
