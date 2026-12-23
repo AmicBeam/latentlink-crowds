@@ -4,7 +4,35 @@ export type Item = {
   tags: string[];
   paused?: boolean;
 };
+export type Entry = {
+  id: string;
+  topic: string;
+  text: string;
+  refs: string[];
+  label?: string;
+};
+
+export function appendEntry(
+  history: Entry[],
+  text: string,
+  refs: string[],
+  id: string,
+): Entry[] {
+  const unique = [...new Set(refs)];
+  const topics = new Set(
+    unique.map((ref) => {
+      const original = history.find((m) => m.id === ref);
+      if (!original) throw new Error("引用已失效");
+      return original.topic;
+    }),
+  );
+  // A comparison across topics must not rewrite either original topic.
+  const topic = topics.size === 1 ? [...topics][0] : id;
+  return [...history, { id, topic, text, refs: unique }];
+}
+
 export type Workspace = {
+  entries: Entry[];
   sample: boolean;
   match: boolean;
   detailed: boolean;
@@ -19,6 +47,7 @@ export const empty = (): Workspace => ({
   match: false,
   detailed: true,
   name: "",
+  entries: [],
   goals: [],
   notes: [],
   hidden: [],
@@ -27,6 +56,29 @@ export function example(): Workspace {
   return {
     ...empty(),
     sample: true,
+    entries: [
+      {
+        id: "quote",
+        topic: "quote",
+        text: "报价有两个方案，按月付或按年付。先把部署费单列。",
+        label: "昨天 10:15",
+        refs: [],
+      },
+      {
+        id: "game",
+        topic: "game",
+        text: "配装也有两套，第一套偏输出，第二套偏续航。",
+        label: "昨天 20:36",
+        refs: [],
+      },
+      {
+        id: "extra",
+        topic: "quote",
+        text: "年付需要再确认首年的预算。",
+        label: "今天 09:10",
+        refs: ["quote"],
+      },
+    ],
     match: true,
     goals: [
       {

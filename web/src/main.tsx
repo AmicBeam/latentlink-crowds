@@ -11,6 +11,7 @@ import {
   Focus,
   Layers,
   Link2,
+  MessagesSquare,
   ListFilter,
   Play,
   Plus,
@@ -29,17 +30,19 @@ import {
   type Link,
   type Workspace,
 } from "./model";
+import { Conversation } from "./conversation";
 import "./style.css";
+import "./conversation.css";
 
 const store = "latentlink.local-demo.v1";
-const tabs = ["发现", "关注", "材料", "偏好"] as const;
+const tabs = ["发现", "对话", "关注", "材料", "偏好"] as const;
 type Tab = (typeof tabs)[number];
-const icons = [Compass, Focus, Layers, Settings2];
-const title = ["我的发现", "关注的问题", "我的材料", "个人偏好"];
+const icons = [Compass, MessagesSquare, Focus, Layers, Settings2];
+const title = ["我的发现", "主会话", "关注的问题", "我的材料", "个人偏好"];
 function initial(): Workspace {
   try {
     const raw = localStorage.getItem(store);
-    if (raw) return JSON.parse(raw);
+    if (raw) return { ...empty(), ...JSON.parse(raw) };
   } catch {
     /* storage may be unavailable */
   }
@@ -159,7 +162,7 @@ function App() {
         </div>
         <div className="heading">
           <h1>{title[tabs.indexOf(tab)]}</h1>
-          {tab !== "偏好" && (
+          {tab !== "偏好" && tab !== "对话" && (
             <button
               className="solid"
               onClick={() => setPanel(tab === "关注" ? "goal" : "note")}
@@ -169,6 +172,12 @@ function App() {
             </button>
           )}
         </div>
+        <Conversation
+          key={w.sample ? "example" : "personal"}
+          visible={tab === "对话"}
+          entries={w.entries}
+          save={(entries) => save({ ...w, entries })}
+        />
         {tab === "发现" && (
           <>
             {links.length > 0 ? (
@@ -489,7 +498,7 @@ function App() {
         {panel === "reset" && (
           <>
             <h2 id="panelTitle">清空本机空间？</h2>
-            <p>个人偏好、问题和材料都将移除，操作无法撤销。</p>
+            <p>个人偏好、主会话、问题和材料都将移除，操作无法撤销。</p>
             <button
               className="solid"
               onClick={() => {

@@ -1,0 +1,211 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, Check, History, Quote, Search, X } from "lucide-react";
+import { appendEntry, type Entry } from "./model";
+
+function titleOf(text: string) {
+  const first = Array.from(text.split(/[，。！？\n]/)[0].trim() || text);
+  return first.slice(0, 16).join("") + (first.length > 16 ? "…" : "");
+}
+
+type Props = {
+  visible: boolean;
+  entries: Entry[];
+  save: (entries: Entry[]) => void;
+};
+
+export function Conversation({ visible, entries, save }: Props) {
+  const [draft, write] = useState("");
+  const [refs, link] = useState<string[]>([]);
+  const [query, search] = useState("");
+  const [preview, show] = useState<Entry>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const stream = useRef<HTMLDivElement>(null);
+  const messages = new Map(entries.map((m) => [m.id, m]));
+  const groups = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    if (!groups.has(entry.topic)) groups.set(entry.topic, []);
+    groups.get(entry.topic)!.push(entry);
+  }
+  const results = [...groups.values()].filter((items) =>
+    items.some((m) =>
+      m.text.toLowerCase().includes(query.trim().toLowerCase()),
+    ),
+  );
+  useEffect(() => {
+    const node = stream.current;
+    if (node && visible) node.scrollTop = node.scrollHeight;
+  }, [visible, entries.length]);
+
+  function open(item?: Entry) {
+    search("");
+    show(item);
+    dialog.current?.showModal();
+  }
+  function insert(id: string) {
+    if (!refs.includes(id)) link([...refs, id]);
+    dialog.current?.close();
+    field.current?.focus();
+  }
+  function chip(id: string, editable = false) {
+    const source = messages.get(id);
+    return (
+      <span className="ref" key={id}>
+        <button
+          type="button"
+          onClick={() => source && open(source)}
+          disabled={!source}
+        >
+          <Quote size={14} />
+          <span>{source?.text ?? "引用已失效"}</span>
+        </button>
+        {editable && (
+          <button
+            type="button"
+            aria-label="移除引用"
+            onClick={() => link(refs.filter((r) => r !== id))}
+          >
+            <X size={15} />
+          </button>
+        )}
+      </span>
+    );
+  }
+  function choose(item: Entry) {
+    return (
+      <button
+        className="insert"
+        type="button"
+        disabled={refs.includes(item.id)}
+        onClick={() => insert(item.id)}
+      >
+        {refs.includes(item.id) ? (
+          <>
+            <Check size={14} />
+            已引用
+          </>
+        ) : (
+          <>
+            <Quote size={14} />
+            插入引用
+          </>
+        )}
+      </button>
+    );
+  }
+  const missing = refs.some((id) => !messages.has(id));
+  return (
+    <div hidden={!visible} className="conversation">
+      <div className="timeline" ref={stream} role="log" aria-label="主会话记录">
+        {!entries.length && (
+          <div className="emptyChat">
+            <History />
+            <h3>先记下一个问题</h3>
+            <p>下一次可以从话题列表引用它，接着聊。</p>
+          </div>
+        )}
+        {entries.map((entry) => (
+          <section className="turn" key={entry.id}>
+            <div className="turnLabel">
+              <span>{entry.label || "本机记录"}</span>
+              <button
+                onClick={() => insert(entry.id)}
+                disabled={refs.includes(entry.id)}
+              >
+                <Quote size={14} />
+                {refs.includes(entry.id) ? "已引用" : "引用"}
+              </button>
+            </div>
+            <div className="chips">{entry.refs.map((id) => chip(id))}</div>
+            <p>{entry.text}</p>
+          </section>
+        ))}
+      </div>
+      <form
+        className="compose"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!draft.trim() || missing) return;
+          save(appendEntry(entries, draft.trim(), refs, crypto.randomUUID()));
+          link([]);
+          write("");
+        }}
+      >
+        <div className="chips">{refs.map((id) => chip(id, true))}</div>
+        <textarea
+          aria-label="主会话输入"
+          ref={field}
+          value={draft}
+          onChange={(e) => write(e.target.value)}
+          rows={2}
+          maxLength={2000}
+          placeholder="写下问题，或引用之前的话题…"
+        />
+        <div className="composeActions">
+          <button type="button" onClick={() => open()}>
+            <History size={17} />
+            话题列表
+          </button>
+          <button type="submit" disabled={!draft.trim() || missing}>
+            本地发送 <ArrowUp size={17} />
+          </button>
+        </div>
+      </form>
+      <p className="chatNote">
+        {missing
+          ? "请先移除已失效的引用。"
+          : "仅记录在本机，尚未接入 AI。请使用测试内容。"}
+      </p>
+      <dialog ref={dialog} aria-labelledby="refTitle" className="refDialog">
+        <button
+          className="close"
+          aria-label="关闭"
+          onClick={() => dialog.current?.close()}
+        >
+          <X size={18} />
+        </button>
+        <h2 id="refTitle">{preview ? "引用原文" : "话题列表"}</h2>
+        {preview ? (
+          <>
+            <p>{preview.text}</p>
+            {choose(preview)}
+          </>
+        ) : (
+          <>
+            <label className="search">
+              <Search size={18} />
+              <input
+                aria-label="搜索话题"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+                placeholder="搜索话题或原文"
+              />
+            </label>
+            <p>展开话题，选择要带回主会话的原文。</p>
+            {!results.length && (
+              <p>
+                {entries.length ? "没有找到匹配的记录。" : "主会话还没有记录。"}
+              </p>
+            )}
+            {results.map((items) => (
+              <details
+                key={items[0].topic}
+                open={query.trim() ? true : undefined}
+              >
+                <summary>
+                  {titleOf(items[0].text)} <small>· {items.length} 条</small>
+                </summary>
+                {items.map((m) => (
+                  <div key={m.id} className="quoteRow">
+                    <p>{m.text}</p>
+                    {choose(m)}
+                  </div>
+                ))}
+              </details>
+            ))}
+          </>
+        )}
+      </dialog>
+    </div>
+  );
+}
