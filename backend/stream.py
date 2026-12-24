@@ -42,11 +42,15 @@ async def events(payload):
             await proc.wait()
 
 
-def frame(**payload):
-    return json.dumps(payload, ensure_ascii=False) + "\n"
-
-
 async def response(store, device, key, topic, epoch, body, source):
+    """Only the authorized Web client gets the workspace snapshot."""
+    async for event in turn(store, device, key, topic, epoch, body, source):
+        if "answer" in event:
+            event = {"workspace": store.read()}
+        yield json.dumps(event, ensure_ascii=False) + "\n"
+
+
+async def turn(store, device, key, topic, epoch, body, source):
     start = monotonic()
     steps = []
     committed = False
@@ -55,7 +59,7 @@ async def response(store, device, key, topic, epoch, body, source):
         entry = {"kind": kind, "text": text, "ms": int((monotonic() - start) * 1000)}
         if len(steps) < 64 or kind == "done":
             steps.append(entry)
-        return frame(step=entry)
+        return {"step": entry}
 
     def finish(answer, outputs=()):
         return store.finish(
@@ -85,7 +89,7 @@ async def response(store, device, key, topic, epoch, body, source):
                     elif kind == "exports":
                         exports = workspace.unpack(text)
                     elif kind == "delta":
-                        yield frame(delta=text)
+                        yield {"delta": text}
                     elif kind in ("stage", "writing", "update", "tool"):
                         yield step(kind, text)
             finally:
@@ -99,11 +103,11 @@ async def response(store, device, key, topic, epoch, body, source):
         committed = finish(result, outputs + exports)
         if not committed or not store.authorized(device):
             raise Conflict("授权或资料已变化，请刷新查看。")
-        yield frame(workspace=store.read())
+        yield {"answer": result, "files": bool(outputs or exports)}
     except Conflict as exc:
-        yield frame(error=str(exc))
+        yield {"error": str(exc)}
     except (OSError, RuntimeError, ValueError, TimeoutError):
-        yield frame(error="本次生成中断，未保存回答。请稍后重试。")
+        yield {"error": "本次生成中断，未保存回答。请稍后重试。"}
     finally:
         if not committed:
             finish(None)

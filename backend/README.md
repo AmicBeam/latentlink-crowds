@@ -88,7 +88,11 @@ Web 和已绑定本人飞书使用同一份主会话记录。不带引用时接�
 5. 本人私聊机器人发送“授权我的设备 设备编号”，其中编号为本人新浏览器显示的 10 位编号。单独发编号无效。已绑定账号由应用、租户和用户 Open ID 共同识别。群消息、过期事件和重复投递均忽略。回执失败时先在原浏览器检查状态，未批准才重新发起。
 6. 终端运行 `.venv/bin/python -m backend.owner --unlink-feishu` 可解除飞书绑定和待绑定请求。既有浏览器会话继续有效。紧急停用时先停止机器人进程，再解除绑定并运行 `.venv/bin/python -m backend.owner --revoke-all`。清空对话不会清除设备或飞书授权。
 
-使用 `.venv/bin/python -m unittest checks.feishu_test checks.personal_test -v` 离线验证。真实应用仍需验证连接、发布范围、私聊收发及新浏览器批准。
+提问后机器人使用[飞书卡片更新接口](https://open.feishu.cn/document/server-docs/im-v1/message-card/patch)显示公开进度、工具分组和 Markdown 答案。点击「执行记录」可回看本轮步骤。绑定、授权、帮助仍用文本。图片和生成文件在已授权的 Web 主会话查看。卡片明确拒收时以文字回复。超过卡片展示预算的答案在 Web 保留全文。
+
+要启用「结束任务」按钮，在独立应用的「事件与回调 → 回调配置」中选择长连接，添加[卡片回传交互](https://open.feishu.cn/document/uAjLw4CM/ukzMukzMukzM/feishu-cards/card-callback-communication) `card.action.trigger` 并使配置生效。即使尚未配置该回调，本人仍可在私聊发送「停止」「结束任务」或 `/stop` 中止当前飞书问答。停止不会撤回已显示的内容。
+
+使用 `.venv/bin/python -m unittest checks.feishu_test checks.feishu_cards_test checks.personal_test -v` 离线验证。真实应用仍需验证连接、发布范围、私聊收发及新浏览器批准。
 
 
 ### 从工作台连接

@@ -315,12 +315,12 @@ class Store:
                 )
             return topic, payload, epoch
 
-    def active(self, device, key, epoch):
+    def active(self, device, key, epoch, *, state="running"):
         with self.db() as db:
             return self.authenticated(db, device) and bool(
                 db.execute(
-                    "SELECT 1 FROM requests,policy WHERE id=? AND device=? AND state='running' AND epoch=?",
-                    (key, device, epoch),
+                    "SELECT 1 FROM requests,policy WHERE id=? AND device=? AND state=? AND epoch=?",
+                    (key, device, state, epoch),
                 ).fetchone()
             )
 
