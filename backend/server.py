@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -18,7 +19,19 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
-from . import attachments, feishu_config, personal_tools, profile, stream, workspace
+from . import (
+    agenda,
+    ark,
+    attachments,
+    briefing,
+    exploration,
+    feishu_config,
+    mind,
+    personal_tools,
+    profile,
+    stream,
+    workspace,
+)
 from .feishu import Binding
 from .store import Conflict, Store, digest
 
@@ -127,6 +140,17 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
 
     cookie = "__Host-llx" if secure else "llx-dev"
 
+    models = ark.Ark()
+
+    async def organize(step, *args):
+        while True:
+            await asyncio.sleep(5)
+            try:
+                await asyncio.to_thread(step, store, *args)
+            except (sqlite3.Error, OSError, ValueError):
+                # Keep serving foreground requests. Never include evidence in logs.
+                print("Memory worker could not complete a step", file=sys.stderr)
+
     def cleanup():
         with store.db() as db:
             attachments.prune(db)
@@ -139,10 +163,21 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     @asynccontextmanager
     async def lifespan(app):
         cleanup()
+        workers = [
+            asyncio.create_task(organize(fn, *args))
+            for fn, args in (
+                (agenda.step, (models,)),
+                (exploration.step, ()),
+                (briefing.step, ()),
+            )
+        ]
         task = asyncio.create_task(ticker())
         try:
             yield
         finally:
+            for worker in workers:
+                worker.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -192,6 +227,45 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
     def require(req):
         if not store.authorized(req.state.device):
             raise HTTPException(401, "请先绑定这台设备")
+
+    def mind_request(req, body=None, q=""):
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401, "请先绑定这台设备")
+            if isinstance(body, mind.Grant):
+                mind.configure(db, body, models.versions())
+            elif isinstance(body, exploration.Control):
+                recipient = (
+                    briefing.identity(db)
+                    if body.channel != "inbox" and secure
+                    else None
+                )
+                exploration.change(db, body, recipient[0] if recipient else "")
+            elif isinstance(body, mind.Action):
+                mind.change(db, body)
+            return mind.snapshot(db, models.versions(), q)
+
+    @app.get("/api/mind")
+    def discovery(req: Request):
+        return mind_request(req)
+
+    @app.post("/api/mind/search")
+    def search(req: Request, body: dict[str, Text]):
+        if not body.get("q"):
+            raise Conflict("请输入查询词")
+        return mind_request(req, q=body["q"])
+
+    @app.post("/api/mind/grant")
+    def configure_mind(req: Request, body: mind.Grant):
+        return mind_request(req, body)
+
+    @app.post("/api/mind/action")
+    def adjust_mind(req: Request, body: mind.Action):
+        return mind_request(req, body)
+
+    @app.post("/api/mind/explore")
+    def adjust_exploration(req: Request, body: exploration.Control):
+        return mind_request(req, body)
 
     @app.get("/api/tools")
     def list_tools(req: Request):

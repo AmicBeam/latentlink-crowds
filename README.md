@@ -12,7 +12,7 @@ LatentLink CROWDS is a research project for an autonomous AI agent that discover
 
 The agent, **X**, would remember which technical constraint blocked the project, notice when new evidence challenges that constraint, and show the user exactly what changed. A similar headline alone would not justify an interruption.
 
-**Project status** · The [single-owner trial](backend/README.md) supports real Codex replies, explicit topic references and revisable memories. The [local Web prototype](web/README.md) remains independent. Autonomous tracking and a dedicated Feishu bot are planned. Use synthetic data.
+**Project status** · The [single-owner trial](backend/README.md) supports real Codex replies, explicit topic references and revisable memories. The [local Web prototype](web/README.md) remains independent. The dedicated Feishu bot shares the main conversation. [Optional local recall and discovery](docs/personal-discovery.md) run privately. Opt-in Codex reviews support scoped Web research and owner-only Feishu notifications. Use synthetic data.
 
 ## One question across several days
 

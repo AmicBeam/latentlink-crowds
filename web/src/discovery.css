@@ -1,0 +1,138 @@
+.discover {
+  background: #f4f9f8;
+  border: 1px solid #d1e6e1;
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  color: #233a49;
+  overflow-wrap: anywhere;
+}
+.discover > summary,
+.discover nav,
+.discoveryStatus,
+.discover form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.discover > summary {
+  font-weight: 650;
+  color: #136a5d;
+  cursor: pointer;
+}
+.discover > summary span,
+.discoveryStatus button,
+.discover nav button:last-child {
+  margin-left: auto;
+}
+.discover fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 12px 0 0;
+}
+.live .discover button {
+  font-size: 12px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  background: #e3f1ee;
+  color: #145f55;
+  margin-block: 3px;
+}
+.live .discover button[aria-pressed="true"] {
+  color: white;
+  background: #186b61;
+}
+.discover nav,
+.discover form {
+  margin-bottom: 10px;
+}
+.discover nav button {
+  flex: 1;
+}
+.discover nav button:last-child {
+  flex: 0;
+}
+.discover label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.discover article {
+  border-radius: 10px;
+  background: white;
+  border: 1px solid #dce9e5;
+  padding: 10px;
+  margin: 10px 0;
+}
+.discover small,
+.discoveryStatus,
+.discover > summary span {
+  font-size: 12px;
+  font-weight: 400;
+  color: #597276;
+  line-height: 1.55;
+}
+.discover p {
+  margin: 8px 0;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.discover .basis {
+  border-left: 2px solid #54af99;
+  padding-left: 8px;
+  color: #396961;
+}
+.discover form input {
+  min-width: 0;
+  flex: 1;
+  background: white;
+  border: 1px solid #cadcd9;
+  padding: 7px;
+  border-radius: 8px;
+}
+.discover select {
+  padding: 5px;
+  max-width: 100%;
+  border: 1px solid #cadcd9;
+  border-radius: 8px;
+}
+.discover article button {
+  margin-right: 4px;
+}
+.discover .sourcePick {
+  display: block;
+  text-align: left;
+  width: 100%;
+}
+.discover .researchControls {
+  margin: 9px 0;
+  border-top: 1px solid #dce9e5;
+  padding-top: 9px;
+}
+.discover .researchControls label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.discover .researchControls input {
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 7px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #cadcd9;
+}
+.discover .researchResult {
+  border-left: 3px solid #138978;
+}
+.discover .researchResult a {
+  color: #147162;
+}
+.discover details summary {
+  cursor: pointer;
+}

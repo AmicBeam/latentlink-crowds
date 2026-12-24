@@ -66,12 +66,12 @@ Web 和已绑定本人飞书使用同一份主会话记录。不带引用时接�
 
 单条消息最多 2000 字，最多各选 6 条引用和记忆。同一话题补入最近 8 条内未重复引用的消息。正文上下文过长时从最早的历史消息开始裁剪。每次调用都启动临时模型线程，原生 shell 和通用搜索关闭，离线脚本与 GitHub 阅读通过独立工具提供。运行目录和进程环境隔离，登录文件以只读方式提供给 Codex。需要续登时在宿主本机处理。工作台直接请求 /api/turn，服务端在同一事务中解析本轮上下文。兼容旧客户端的 /api/preview 和版本校验。
 
-本轮支持手动记忆、显式引用和图文推理。存储为文件权限隔离的明文 SQLite。没有真实用户多租户隔离、自动语义切题、向量召回或跨日主动追踪。清空后其他设备已加载的页面须刷新。当前只供本人使用。
+本轮支持手动记忆、显式引用和图文推理。存储为文件权限隔离的明文 SQLite。可在[记忆与发现](../docs/personal-discovery.md)开启同话题恢复、跨话题比对和本地复查。后台 Codex、公开外查与本人私聊提醒默认关闭，需要分别授权。清空后其他设备已加载的页面须刷新。当前只供本人使用。
 
 ## 验证
 
 ```sh
-.venv/bin/python -m unittest checks.personal_test checks.stream_test -v
+.venv/bin/python -m unittest checks.personal_test checks.stream_test checks.mind_test -v
 (cd web && npm test && npm run test:browser && node test/reply.mjs)
 ```
 

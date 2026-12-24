@@ -22,7 +22,11 @@ const server = spawn(
     "-c",
     `
 import uvicorn
-from backend.server import create_app
+from backend.server import create_app, exploration
+step = exploration.step
+def fixture(payload):
+    return {"result": {"action":"publish","summary":"有一条新的测试发现","basis":"请复核材料版本","next_step":"核对屏幕数量","references":[0],"revisit_hours":24,"notify":False},"tokens":21}
+exploration.step = lambda db: step(db,fixture)
 uvicorn.run(create_app(model=lambda _: "### 比较思路\\n\\n- **场景** 先确定需要解决的问题。\\n- **限制** 记录影响最终选择的条件。"), host="127.0.0.1",port=${port},access_log=False)
 `,
   ],
@@ -182,6 +186,54 @@ for i in range(28):
     requests.map((r) => r.postDataJSON().new_topic),
     [false, false, true, false],
   );
+  await page.locator(".discover > summary").click();
+  await page.getByLabel("本地整理新消息").click();
+  await page.getByLabel("跨话题发现").click();
+  await page.locator(".discover fieldset:not([disabled])").waitFor();
+  await click("新话题");
+  await sendText("青柠扩展坞 3.2 有双屏实测吗？", 65);
+  await click("新话题");
+  await sendText("青柠扩展坞 3.1 单屏测试完成", 67);
+  await click("线索");
+  await page.locator(".discover .basis").waitFor({ timeout: 20000 });
+  assert.match(await page.locator(".discover .basis").innerText(), /不一致/);
+  await click("条件不符");
+  await page.locator(".discover .basis").waitFor({ state: "detached" });
+  await click("整理");
+  await page.getByLabel("检索整理记录").fill("青柠扩展坞");
+  await click("查找");
+  await page.locator(".discover fieldset:not([disabled])").waitFor();
+  assert.equal(await page.locator(".discover article").count(), 2);
+  await click("关注 30 天");
+  await click("权限");
+  await page.getByLabel("Codex 后台自主探索").click();
+  await click("整理");
+  const target = page
+    .locator(".discover article")
+    .filter({ hasText: "暂停关注" });
+  await target.locator(".researchControls summary").click();
+  await target.getByLabel("公开主题").fill("青柠扩展坞公开说明");
+  await target.getByLabel("来源域名").fill("example.org");
+  page.once("dialog", (d) => d.accept());
+  await target.getByRole("button", { name: "允许探索这条记录" }).click();
+  await click("线索");
+  await page.getByText("有一条新的测试发现").waitFor({ timeout: 20000 });
+  await page
+    .locator(".researchResult")
+    .getByText("有用", { exact: true })
+    .click();
+  await click("整理");
+  await click("暂停关注");
+  await click("继续关注");
+  await click("已解决");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".discover article").first().scrollIntoViewIfNeeded();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
   let configured = false;
   await page.route("**/api/status", (route) =>
     route.fulfill({

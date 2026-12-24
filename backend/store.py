@@ -9,7 +9,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import attachments
+from . import attachments, exploration, mind, recall
 from .errors import Conflict
 
 
@@ -43,6 +43,8 @@ class Store:
             INSERT INTO policy SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM policy);
             """
                 + attachments.SCHEMA
+                + mind.SCHEMA
+                + exploration.SCHEMA
             )
 
     @contextmanager
@@ -147,12 +149,16 @@ class Store:
             )
             db.execute("UPDATE policy SET epoch=epoch+1")
 
+            if db.execute("DELETE FROM x_notes WHERE id=?", (source,)).rowcount:
+                mind.capture(db, source, text, confirmed=True, local_only=True)
+
     def clear(self):
         with self.db() as db:
             db.execute("UPDATE policy SET epoch=epoch+1")
             db.execute(
                 "UPDATE introduction SET revision=revision+1,state='new',data=NULL"
             )
+            mind.reset(db)
             for table in ("files", "facts", "messages", "requests", "personal_tools"):
                 db.execute("DELETE FROM " + table)
 
@@ -179,12 +185,16 @@ class Store:
         topic = next(iter(topics)) if len(topics) == 1 else None
         if new_topic and refs:
             raise Conflict("新话题不能同时接续引用，请选择一种方式")
+        grants = mind.read(db)
+        recover = grants.local and grants.recall and not grants.paused
         if not refs and not new_topic:
             # Both clients resolve the same last committed turn, even after restart.
             last = db.execute(
                 "SELECT topic FROM messages ORDER BY seq DESC LIMIT 1"
             ).fetchone()
             topic = last["topic"] if last else None
+            if recover:
+                topic = recall.resume(db, question, topic)
         # A cross-topic comparison only gets the selected texts.
         history = []
         if topic:
@@ -211,11 +221,19 @@ class Store:
             "已确认的当前记忆": current,
             "当前问题": question,
         }
+        if recover and topic:
+            evidence = recall.checkpoint(
+                db, topic, question, set(refs + facts) | {r["id"] for r in recent}
+            )
+            if evidence:
+                payload["同话题早期记录"] = evidence
         if selection:
             from .profile import selected
 
             payload["本轮个人资料"] = selected(db, **selection)
         raw = json.dumps(payload, ensure_ascii=False)
+        if len(raw) > 32000 and payload.pop("同话题早期记录", None):
+            raw = json.dumps(payload, ensure_ascii=False)
         # Drop the oldest history first, never the user's explicit selections.
         while len(raw) > 32000 and history:
             history.pop(0)
@@ -366,6 +384,8 @@ class Store:
                 )
                 if role == "user":
                     attachments.commit(db, key, message, temporary, [])
+                    if not temporary:
+                        mind.capture(db, message, text)
                 elif outputs:
                     attachments.commit(db, key, message, False, outputs)
                 if activity and role == "assistant":

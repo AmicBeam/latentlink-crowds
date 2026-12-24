@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
+import { Discovery } from "./discovery";
 import { PersonalTools } from "./personal-tools";
 import { TopicRail } from "./workbench";
 import {
@@ -467,6 +468,18 @@ export function Live() {
                       (panel === "memory" ? " chosen" : "")
                     }
                   >
+                    <Discovery
+                      api={api}
+                      entries={entries}
+                      disabled={busy}
+                      edit={(source, text) =>
+                        setEdit({
+                          source,
+                          text,
+                          revision: current.get(source.id)?.revision ?? 0,
+                        })
+                      }
+                    />
                     <div className="scope">
                       <h3>本轮上下文</h3>
                       <p>勾选记忆或个人背景，随本轮问题一起发送。</p>
@@ -843,7 +856,7 @@ export function Live() {
                       {edit.revision ? "更正记忆" : "确认记忆"}
                     </h2>
                     <p>
-                      原消息和修订历史保留在服务器。新版本取代旧版本，只有勾选后才会作为记忆发给模型。
+                      原消息和修订历史保留在服务器。新版本取代旧版本。勾选后可带入本轮。若开启同话题恢复，已整理的记录也可能自动带入。
                     </p>
                     <textarea
                       aria-label="记忆内容"
