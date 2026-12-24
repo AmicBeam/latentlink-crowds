@@ -8,7 +8,9 @@ import re
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Event, Thread
 from types import SimpleNamespace
 from uuid import uuid4
@@ -25,6 +27,15 @@ def is_stop(data):
         return json.loads(data.event.message.content)["text"].strip() in STOP
     except (AttributeError, TypeError, ValueError, KeyError):
         return False
+
+
+@dataclass
+class Question:
+    actor: str
+    device: str
+    question: str
+    selection: dict | None
+    new_topic: bool
 
 
 class Binding:
@@ -123,17 +134,50 @@ class Binding:
             text = json.loads(message.content)["text"].strip()
         except (AttributeError, TypeError, ValueError, KeyError):
             return None
-        actor = digest(json.dumps([self.app, header.tenant_key, user]))
+        req = self.prepare(
+            header.tenant_key,
+            user,
+            message.message_id,
+            text,
+            getattr(message, "chat_id", ""),
+            stop_target=stop_target,
+        )
+        if not isinstance(req, Question):
+            return req
+
+        async def direct(events, allowed):
+            self.current = LiveReply(im, req.actor)
+            try:
+                await self.current.deliver(events, allowed)
+            finally:
+                self.current = None
+
+        # The SDK maintains its own default loop for the WebSocket connection.
+        with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
+            return runner.run(self.answer(req, direct if im else None))
+
+    def prepare(
+        self,
+        tenant,
+        user,
+        message_id,
+        text,
+        chat,
+        *,
+        stop_target=None,
+        via_runner=False,
+    ):
+        actor = digest(json.dumps([self.app, tenant, user]))
         now = int(time.time())
         with self.store.db() as db:
             db.execute("DELETE FROM feishu_pending WHERE expires<=?", (now,))
             db.execute("DELETE FROM feishu_seen WHERE expires<=?", (now,))
             owner = self.owner(db)
-            if owner != actor and (owner or text != "申请绑定"):
+            if owner != actor and (via_runner or owner or text != "申请绑定"):
                 return None
             if not db.execute(
                 "INSERT OR IGNORE INTO feishu_seen VALUES (?,?)",
-                (digest(self.app + "/" + message.message_id), now + 900),
+                (digest(self.app + "/" + message_id), now + 900),
             ).rowcount:
                 return None
             if not owner:
@@ -143,6 +187,26 @@ class Binding:
                     (self.app, actor, digest(code), now + 300),
                 )
                 return f"请在已授权的 X 网页确认飞书绑定编号 {code}。5 分钟内有效，请勿转发。"
+            if not via_runner and text == "切换入口" and os.getenv("X_BOTMUX_ENROLL"):
+                if not chat or not re.fullmatch(r"oc_[a-zA-Z0-9_-]+", chat):
+                    return "未能核对私聊，未更改入口。"
+                path = Path(os.environ["X_BOTMUX_ENROLL"])
+                with NamedTemporaryFile(
+                    mode="w", dir=path.parent, delete=False
+                ) as handle:
+                    json.dump(
+                        {
+                            "app": self.app,
+                            "tenant": tenant,
+                            "user": user,
+                            "chat": chat,
+                        },
+                        handle,
+                    )
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                    os.replace(handle.name, path)
+                return "已验证本人私聊。切换完成前可继续使用当前入口。"
             match = re.fullmatch(r"授权我的设备\s+([0-9a-fA-F]{10})", text)
             if match:
                 try:
@@ -156,8 +220,21 @@ class Binding:
                 or text in ("申请绑定", "帮助")
                 or not (self.model or self.event_source)
             ):
-                return "已绑定。私聊问题直接交给远程 Codex，默认接续网页与飞书最近完成的话题。发送「/新话题 问题内容」可另起话题。处理中发「停止」可结束当前飞书任务。仅在核对本人浏览器后发送“授权我的设备 设备编号”。"
+                channel = (
+                    "BotMux 已接入 X。可用 /close 关闭当前连接，X 记录会保留。"
+                    if via_runner
+                    else "处理中发「停止」可结束当前飞书任务。"
+                )
+                return (
+                    "已绑定。"
+                    + channel
+                    + "默认接续网页与飞书最近完成的话题。发送「/新话题 问题内容」可另起话题。仅在核对本人浏览器后发送“授权我的设备 设备编号”。"
+                )
+            if via_runner and text == "切换入口":
+                return "当前已通过 BotMux 连接 X。"
             if text in STOP:
+                if via_runner:
+                    return "请用 /close 关闭 BotMux 当前会话。X 的主会话记录会保留。"
                 if (
                     stop_target
                     and stop_target is self.current
@@ -187,6 +264,11 @@ class Binding:
                 (now,),
             )
             db.execute("INSERT INTO devices VALUES (?,NULL,1,?)", (device, now + 150))
+        return Question(actor, device, question, selection, new_topic)
+
+    async def answer(self, req, deliver):
+        device, question = req.device, req.question
+        selection, new_topic = req.selection, req.new_topic
         try:
             key = str(uuid4())
             topic, payload, epoch = self.store.start(
@@ -204,36 +286,23 @@ class Binding:
             async def simulated():
                 yield "result", self.model(payload)
 
-            async def respond():
-                body = SimpleNamespace(
-                    question=question, refs=[], output="", temporary=False
-                )
-                source = (
-                    self.event_source(payload) if self.event_source else simulated()
-                )
-                events = stream.turn(
-                    self.store, device, key, topic, epoch, body, source
-                )
-                if im:
+            body = SimpleNamespace(
+                question=question, refs=[], output="", temporary=False
+            )
+            source = self.event_source(payload) if self.event_source else simulated()
+            events = stream.turn(self.store, device, key, topic, epoch, body, source)
 
-                    def allowed(state):
-                        return self.store.active(device, key, epoch, state=state)
+            def allowed(state):
+                return self.store.active(device, key, epoch, state=state)
 
-                    self.current = LiveReply(im, actor)
-                    try:
-                        await self.current.deliver(events, allowed)
-                    finally:
-                        self.current = None
-                    return None
-                async for event in events:
-                    if "answer" in event:
-                        return event["answer"]
-                    if "error" in event:
-                        return event["error"] + " 未保存回答。"
+            if deliver:
+                return await deliver(events, allowed)
+            async for event in events:
+                if "answer" in event:
+                    return event["answer"]
+                if "error" in event:
+                    return event["error"] + " 未保存回答。"
 
-            # The SDK maintains its own default loop for the WebSocket connection.
-            with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
-                return runner.run(respond())
         except Conflict as exc:
             return str(exc)
         finally:

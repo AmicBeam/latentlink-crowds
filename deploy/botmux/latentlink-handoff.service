@@ -1,0 +1,8 @@
+[Unit]
+Description=Switch X from the direct connector to BotMux once, with rollback
+ConditionPathExists=/var/lib/latentlink/botmux-owner.json
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/latentlink/current/deploy/botmux/handoff.sh
+TimeoutStartSec=210

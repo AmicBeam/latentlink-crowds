@@ -1,0 +1,38 @@
+[Unit]
+Description=LatentLink private Remote Runner backend
+After=network-online.target
+
+[Service]
+Type=exec
+User=latentlink
+Group=latentlink
+SupplementaryGroups=ll-botmux
+WorkingDirectory=/opt/latentlink/current
+RuntimeDirectory=latentlink-runner
+RuntimeDirectoryMode=0711
+UMask=0077
+LoadCredential=codex-auth:/home/ubuntu/.codex/auth.json
+LoadCredential=workspace-key:/etc/latentlink/workspace.key
+Environment=X_AUTH_FILE=%d/codex-auth
+Environment=X_WORKSPACE_KEY=%d/workspace-key
+Environment=X_DB=/var/lib/latentlink/personal.sqlite
+Environment=X_ORIGIN=https://x.amicbeam.fun
+Environment=PATH=/opt/latentlink/current/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=X_FEISHU_CONFIG=/var/lib/latentlink/feishu-connection.json
+ExecStart=/opt/latentlink/current/venv/bin/python -m backend.remote_runner
+ExecStartPost=/usr/bin/timeout 15 /bin/sh -c 'until test -S /run/latentlink-runner/x.sock; do sleep 0.25; done'
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+ProtectSystem=strict
+ReadWritePaths=/var/lib/latentlink
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+TasksMax=256
+MemoryMax=1800M

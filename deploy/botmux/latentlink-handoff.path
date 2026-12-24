@@ -1,0 +1,6 @@
+[Unit]
+Description=Watch for the verified X owner handoff
+[Path]
+PathChanged=/var/lib/latentlink/botmux-owner.json
+[Install]
+WantedBy=multi-user.target
