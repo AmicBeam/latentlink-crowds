@@ -29,6 +29,8 @@ function Body({ item }: { item: Entry }) {
   );
 }
 export type Remote = {
+  erase: (entry: Entry) => void;
+  habits?: { topic: string; days: number; boost?: number }[];
   pending?: Pending;
   refresh: () => void;
   prepare: (
@@ -79,6 +81,14 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
         m.text.toLowerCase().includes(query.trim().toLowerCase()),
       ),
   );
+  if (remote?.habits?.length) {
+    const days = new Map(
+      remote.habits.map((h) => [h.topic, h.days + (h.boost ?? 0)]),
+    );
+    results.sort(
+      (a, b) => (days.get(b[0].topic) || 0) - (days.get(a[0].topic) || 0),
+    );
+  }
   const pending = remote?.pending;
   const follow = useRef(true);
   const previous = useRef(false);
@@ -147,7 +157,9 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
       <button
         className="insert"
         type="button"
-        disabled={refs.includes(item.id)}
+        disabled={
+          refs.includes(item.id) || (item.retired && item.role === "assistant")
+        }
         onClick={() => insert(item.id)}
       >
         {refs.includes(item.id) ? (
@@ -221,6 +233,15 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
                     : ""}
                 {entry.label || "本机记录"}
               </span>
+              {remote && entry.role === "user" && (
+                <button
+                  type="button"
+                  disabled={remote.busy}
+                  onClick={() => remote.erase(entry)}
+                >
+                  删除
+                </button>
+              )}
               {entry.role === "assistant" && <CopyReply text={entry.text} />}
               {remote && entry.role === "user" && (
                 <button
@@ -233,12 +254,22 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
               )}
               <button
                 onClick={() => insert(entry.id)}
-                disabled={refs.includes(entry.id)}
+                disabled={
+                  refs.includes(entry.id) ||
+                  (entry.retired && entry.role === "assistant")
+                }
               >
                 <Quote size={14} />
                 {refs.includes(entry.id) ? "已引用" : "引用"}
               </button>
             </div>
+            {entry.retired && (
+              <small>
+                {entry.role === "assistant"
+                  ? "依据已更新，旧回答仅供查看。"
+                  : "原话已订正，自动接续已排除。仍可主动引用原话。"}
+              </small>
+            )}
             <div className="chips">{entry.refs.map((id) => chip(id))}</div>
             {entry.activity?.length ? (
               <Progress steps={entry.activity} />

@@ -84,6 +84,71 @@ class Exploration(unittest.TestCase):
 
         ex.step(self.s, simulate, lambda: self.now)
 
+    def test_new_research_requires_exact_approval(self):
+        self.control(topic="原公开话题", domain="example.org", channel="instant")
+        self.tick(answer("agenda", summary="独立问题"))
+        r = self.info()["reports"][0]
+        rid = str(r["id"])
+        self.assertIsNone(r["research"])
+        with self.assertRaises(Conflict):
+            self.control("useful", rid)
+        with self.assertRaises(Conflict):
+            self.control("approve", rid, question="另一题")
+        self.control("now")
+        self.tick(answer("silent"))
+        self.assertNotIn("独立问题", str(self.calls))
+        self.control("approve", rid, question=r["summary"])
+        self.s = Store(self.s.path)
+        self.tick(answer("publish", summary="获准的结果"))
+        self.assertEqual(self.calls[-1]["approved_question"], r["summary"])
+        self.assertFalse(self.calls[-1]["topic"])
+        self.assertIsNone(self.calls[-1]["public_evidence"])
+        self.assertEqual(
+            [x["delivery"] for x in self.info()["reports"]], ["inbox", "inbox"]
+        )
+        self.now += 86401
+        self.tick(answer("silent"))
+        if self.calls[-1]["stage"] != "review":
+            self.tick(answer("silent"))
+        self.assertIn("获准的结果", str(self.calls[-1]["previous"]))
+        self.control("stop", rid)
+        self.assertFalse(self.info()["reports"])
+        with self.assertRaises(Conflict):
+            self.control("approve", rid, question=r["summary"])
+
+    def test_revoke_while_reviewing_and_decline(self):
+        for op in ("decline", "stop"):
+            self.control()
+            self.tick(answer("agenda"))
+            r = self.info()["reports"][0]
+            rid = str(r["id"])
+            if op == "decline":
+                self.control(op, rid)
+            else:
+                self.control("approve", rid, question=r["summary"])
+
+                def late(_, op=op, rid=rid):
+                    self.control(op, rid)
+                    return answer("publish")
+
+                self.tick(late)
+            self.assertFalse(self.info()["reports"])
+            with self.assertRaises(Conflict):
+                self.control("approve", rid, question=r["summary"])
+
+    def test_review_does_not_inherit_web(self):
+        self.control(topic="公开话题", domain="example.org")
+        self.tick(answer("agenda"))
+        r = self.info()["reports"][0]
+        self.control("approve", str(r["id"]), question=r["summary"])
+        self.tick(answer("research"))
+        self.assertEqual(self.info()["watches"][0]["stage"], "plan")
+        self.assertEqual(len(self.info()["reports"]), 1)
+        self.now += 31 * 86400
+        self.tick(answer("publish"))
+        self.assertEqual(len(self.calls), 2)
+        self.assertFalse(self.info()["reports"])
+
     def test_clock_without_event_or_preselection_and_duplicates(self):
         self.tick(answer())
         self.assertFalse(self.calls)

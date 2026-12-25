@@ -16,6 +16,8 @@ export type Report = {
   id: number;
   source: string;
   action: string;
+  deadline: number;
+  research?: { due: number; approved: number; status: string } | null;
   summary: string;
   basis: string;
   next_step: string;
@@ -27,7 +29,8 @@ export type Report = {
 export type Command = (
   op: string,
   target: string,
-  options?: { topic: string; domain: string; channel: string },
+  options?:
+    { topic: string; domain: string; channel: string } | { question: string },
 ) => void;
 const when = (t: number) =>
   new Date(t * 1000).toLocaleString("zh-CN", {
@@ -91,16 +94,53 @@ export function Findings({
                 审核记忆
               </button>
             )}
-            {Object.entries({
-              useful: "有用",
-              dismiss: "已知",
-              wrong: "条件不符",
-              less: "减少此类",
-            }).map(([op, name]) => (
-              <button key={op} onClick={() => command(op, String(r.id))}>
-                {name}
-              </button>
-            ))}
+            {r.action === "agenda" ? (
+              r.research ? (
+                <>
+                  <p>
+                    已授权 · {r.research.status} · 截至 {when(r.deadline)}
+                  </p>
+                  <button
+                    onClick={() =>
+                      confirm("停止研究并移除该问题的衍生发现？") &&
+                      command("stop", String(r.id))
+                    }
+                  >
+                    停止研究
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p>
+                    待你授权。仅用上述引用记录交给 Codex
+                    定期研究，消耗后台额度，最晚到 {when(r.deadline)}
+                    。不联网、不推送。
+                  </p>
+                  <button
+                    onClick={() =>
+                      confirm("确认授权研究这个问题？\n" + r.summary) &&
+                      command("approve", String(r.id), { question: r.summary })
+                    }
+                  >
+                    授权研究这一题
+                  </button>
+                  <button onClick={() => command("decline", String(r.id))}>
+                    不研究
+                  </button>
+                </>
+              )
+            ) : (
+              Object.entries({
+                useful: "有用",
+                dismiss: "已知",
+                wrong: "条件不符",
+                less: "减少此类",
+              }).map(([op, name]) => (
+                <button key={op} onClick={() => command(op, String(r.id))}>
+                  {name}
+                </button>
+              ))
+            )}
           </div>
         </article>
       ))}

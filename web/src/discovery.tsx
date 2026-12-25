@@ -10,12 +10,16 @@ import {
 import type { Entry } from "./model";
 import "./discovery.css";
 
+import type { Habit } from "./ledger";
 type Grant = {
   local: boolean;
   discover: boolean;
   codex: boolean;
   future: boolean;
   recall: boolean;
+  options: boolean;
+  habits: boolean;
+  patterns: boolean;
   light: boolean;
   embedding: boolean;
   paused: boolean;
@@ -34,7 +38,31 @@ type Note = {
   failed: number;
   vec_version: string | null;
 };
+export type Resume = {
+  topic: string;
+  sources: string[];
+  interruption?: { 状态: string; 工具事件: string[] };
+};
 type Snapshot = {
+  resumable: Resume[];
+  habits: Habit[];
+  patterns: {
+    topic: string;
+    pattern: string;
+    label: string;
+    days: number;
+    format: boolean;
+    decision: string;
+    sources: string[];
+  }[];
+  activity: {
+    stage: string;
+    created: number;
+    status: string;
+    tokens: number | null;
+    source: string;
+    question: string | null;
+  }[];
   grant: Grant;
   services: Record<string, string>;
   mismatch: string[];
@@ -67,12 +95,14 @@ const phases: Record<string, string> = {
 type Request = <T>(name: string, data?: unknown) => Promise<T>;
 
 export function Discovery({
+  setHabits,
   api,
   entries,
   edit,
   disabled,
 }: {
   api: Request;
+  setHabits: (h: Habit[], r: Resume[]) => void;
   entries: Entry[];
   edit: (entry: Entry, text: string) => void;
   disabled: boolean;
@@ -93,6 +123,7 @@ export function Discovery({
       const res = await api<Snapshot>(path, data);
       if (id === serial.current) {
         display(res);
+        setHabits(res.habits || [], res.resumable || []);
         report("");
         if (!res.grant.local) show("权限");
       }
@@ -281,14 +312,101 @@ export function Discovery({
                         <input
                           type="checkbox"
                           checked={g.recall}
-                          onChange={() => save({ recall: !g.recall })}
+                          onChange={() =>
+                            save(
+                              g.recall
+                                ? { recall: false, options: false }
+                                : { recall: true },
+                            )
+                          }
                         />
                         恢复同话题早期记录
                       </label>
                       <small>
-                        允许按关键词接续话题，把相关旧记录随本轮问题交给
+                        允许按关键词接续话题，把相关旧记录和中断时的工具名称、状态随本轮问题交给
                         Codex。显式引用优先。
                       </small>
+                      {g.recall && (
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={!!g.options}
+                            onChange={() => save({ options: !g.options })}
+                          />
+                          按编号接续旧方案
+                        </label>
+                      )}
+                      {g.recall && (
+                        <small>
+                          问到“报价第二案”时，可将已整理的原问题和对应的历史回答选项交给
+                          Codex。多组匹配时先澄清。
+                        </small>
+                      )}
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!g.habits}
+                          onChange={() => save({ habits: !g.habits })}
+                        />
+                        常引用的话题排前面
+                      </label>
+                      <small>
+                        仅本地统计近 30
+                        天已发送的引用，至少两天才计入。可随时关闭。
+                      </small>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!g.patterns}
+                          onChange={() => save({ patterns: !g.patterns })}
+                        />
+                        从会话了解时段和常用格式
+                      </label>
+                      <small>
+                        仅本地分析近 30 天已整理的本人发言，按北京时间统计，至少
+                        3 天才建议。关闭会取消已确认的使用方式。
+                      </small>
+                      {g.patterns &&
+                        snapshot.patterns?.map((p) => {
+                          const target = p.topic + ":" + p.pattern;
+                          return (
+                            <details key={target}>
+                              <summary>
+                                {p.label} · {p.days} 天 ·{" "}
+                                {p.decision === "accept"
+                                  ? "已采用"
+                                  : p.decision === "deny"
+                                    ? "已否认"
+                                    : "待确认"}
+                              </summary>
+                              <p>
+                                {p.format
+                                  ? "这个话题回复“按老格式”时，将确认的格式名称随本轮发给 Codex。"
+                                  : "只在该时段提高此话题的列表顺序，不自动切换话题。"}
+                              </p>
+                              {p.sources.map((id) => (
+                                <p key={id}>
+                                  {entries.find((e) => e.id === id)?.text}
+                                </p>
+                              ))}
+                              {p.decision !== "accept" && (
+                                <button onClick={() => act("accept", target)}>
+                                  采用此习惯
+                                </button>
+                              )}
+                              {p.decision !== "deny" && (
+                                <button onClick={() => act("deny", target)}>
+                                  判断有误
+                                </button>
+                              )}
+                              {p.decision && (
+                                <button onClick={() => act("reset", target)}>
+                                  撤回选择
+                                </button>
+                              )}
+                            </details>
+                          );
+                        })}
                       {g.discover && (
                         <>
                           <label>
@@ -381,6 +499,33 @@ export function Discovery({
                     <p>在权限中开启跨话题发现，让新材料与旧问题相互匹配。</p>
                   ) : (
                     <>
+                      <details>
+                        <summary>
+                          探索活动 · 最近 {snapshot.activity?.length || 0} 次
+                        </summary>
+                        {snapshot.activity?.map((a, i) => (
+                          <p key={i}>
+                            {new Date(a.created * 1000).toLocaleString("zh-CN")}{" "}
+                            ·{" "}
+                            {
+                              (
+                                {
+                                  plan: "分析",
+                                  review: "已授权研究",
+                                  web: "外查",
+                                  evaluate: "核对",
+                                } as Record<string, string>
+                              )[a.stage]
+                            }{" "}
+                            · {a.status} · {a.tokens ?? "未知"} tokens
+                            <br />
+                            {a.question ||
+                              entries
+                                .find((e) => e.id === a.source)
+                                ?.text.slice(0, 100)}
+                          </p>
+                        ))}
+                      </details>
                       <Findings
                         reports={snapshot.reports}
                         command={explore}

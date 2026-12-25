@@ -15,6 +15,7 @@ import {
 import type { Entry } from "./model";
 
 export function TopicRail({
+  habits,
   entries,
   open,
   latest,
@@ -23,6 +24,7 @@ export function TopicRail({
   name,
 }: {
   entries: Entry[];
+  habits?: { topic: string; days: number; boost?: number }[];
   open: (topic?: string) => void;
   latest: () => void;
   settings: () => void;
@@ -36,12 +38,17 @@ export function TopicRail({
     group.push(entry);
     topics.set(entry.topic, group);
   }
+  const days = new Map(habits?.map((h) => [h.topic, h.days + (h.boost ?? 0)]));
   const matches = [...topics.values()]
     .reverse()
     .filter((g) =>
       g.some((m) => m.text.toLowerCase().includes(filter.toLowerCase().trim())),
     )
-    .sort((a, b) => (b.at(-1)?.created ?? 0) - (a.at(-1)?.created ?? 0));
+    .sort(
+      (a, b) =>
+        (days.get(b[0].topic) || 0) - (days.get(a[0].topic) || 0) ||
+        (b.at(-1)?.created ?? 0) - (a.at(-1)?.created ?? 0),
+    );
   return (
     <aside className="rail" aria-label="话题导航">
       <div className="railLogo">

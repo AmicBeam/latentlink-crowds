@@ -25,6 +25,8 @@ import uvicorn
 from backend.server import create_app, exploration
 step = exploration.step
 def fixture(payload):
+    if payload["stage"]=="plan":
+        return {"result":{"action":"agenda","summary":"需不需要核对型号？","basis":"同款有两个版本","next_step":"决定是否继续","references":[0],"revisit_hours":24,"notify":False},"tokens":20}
     return {"result": {"action":"publish","summary":"有一条新的测试发现","basis":"请复核材料版本","next_step":"核对屏幕数量","references":[0],"revisit_hours":24,"notify":False},"tokens":21}
 exploration.step = lambda db: step(db,fixture)
 uvicorn.run(create_app(model=lambda _: "### 比较思路\\n\\n- **场景** 先确定需要解决的问题。\\n- **限制** 记录影响最终选择的条件。"), host="127.0.0.1",port=${port},access_log=False)
@@ -99,6 +101,24 @@ for i in range(28):
   await page.reload();
   await page.locator(".railList button").first().waitFor();
   const input = page.getByLabel("主会话输入");
+  await page.getByText("临时问答", { exact: true }).click();
+  await page.getByLabel("临时问题").fill("暂存一个问题");
+  await click("仅发送至 Codex");
+  await page.locator(".ledger article").first().waitFor();
+  await page.getByText("临时问答", { exact: true }).click();
+  assert.equal(await page.locator(".turn").count(), 56);
+  await page.getByText("X 眼中的我", { exact: true }).click();
+  await page.locator(".ledger fieldset:not([disabled])").waitFor();
+  await page.locator(".ledger select").first().selectOption({ index: 1 });
+  await page.getByLabel("主体", { exact: true }).fill("青柠");
+  await page.getByLabel("属性", { exact: true }).fill("预算");
+  await page.getByLabel("内容", { exact: true }).fill("200 元");
+  await click("确认新增");
+  await page
+    .locator(".ledger article")
+    .getByText("青柠 · 预算 · 200 元", { exact: true })
+    .waitFor();
+  await page.getByText("X 眼中的我", { exact: true }).click();
   await input.fill("主会话草稿");
   await click("新话题");
   await page.getByLabel("查找话题或内容").fill("交互设计");
@@ -206,6 +226,18 @@ for i in range(28):
   assert.equal(await page.locator(".discover article").count(), 2);
   await click("关注 30 天");
   await click("权限");
+  page.once("dialog", (d) => d.accept());
+  await page.getByLabel("恢复同话题早期记录").click();
+  const topicResume = page.getByText("接续话题", { exact: true });
+  await topicResume.waitFor();
+  await topicResume.click();
+  await page
+    .locator(".ledger article button")
+    .filter({ hasText: "青柠扩展坞" })
+    .first()
+    .waitFor();
+  await page.getByLabel("恢复同话题早期记录").click();
+  await topicResume.waitFor({ state: "detached" });
   await page.getByLabel("Codex 后台自主探索").click();
   await click("整理");
   const target = page
@@ -217,11 +249,21 @@ for i in range(28):
   page.once("dialog", (d) => d.accept());
   await target.getByRole("button", { name: "允许探索这条记录" }).click();
   await click("线索");
+  await page
+    .getByText("需不需要核对型号？", { exact: true })
+    .waitFor({ timeout: 25000 });
+  page.once("dialog", (d) => d.accept());
+  await click("授权研究这一题");
   await page.getByText("有一条新的测试发现").waitFor({ timeout: 20000 });
   await page
     .locator(".researchResult")
     .getByText("有用", { exact: true })
     .click();
+  page.once("dialog", (d) => d.accept());
+  await click("停止研究");
+  await page
+    .getByText("需不需要核对型号？", { exact: true })
+    .waitFor({ state: "detached" });
   await click("整理");
   await click("暂停关注");
   await click("继续关注");
@@ -234,6 +276,31 @@ for i in range(28):
     ),
   );
   await page.setViewportSize({ width: 1440, height: 900 });
+  const lastDelete = page
+    .locator(".turn.user")
+    .last()
+    .getByRole("button", { name: "删除", exact: true });
+  const previewDialog = page.waitForEvent("dialog");
+  const initial = lastDelete.click();
+  const preview = await previewDialog;
+  assert.match(preview.message(), /共 2 条消息/);
+  await preview.dismiss();
+  await initial;
+  assert.equal(await page.locator(".turn:not(.pending)").count(), 68);
+  const handled = [];
+  function handleDelete(d) {
+    handled.push(d.message());
+    void d.accept();
+  }
+  page.on("dialog", handleDelete);
+  await lastDelete.click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".turn:not(.pending)").length === 66,
+  );
+  await page.waitForTimeout(150);
+  page.off("dialog", handleDelete);
+  assert.equal(handled.length, 2);
+  assert.match(handled[1], /已从 X 删除 2 条消息/);
   let configured = false;
   await page.route("**/api/status", (route) =>
     route.fulfill({

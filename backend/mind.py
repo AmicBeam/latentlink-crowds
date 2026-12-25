@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import recall
+from . import continuity, recall
 from .errors import Conflict
 
 SCHEMA = """
@@ -44,6 +44,9 @@ class Settings(BaseModel):
     codex: bool = False
     future: bool = False
     recall: bool = False
+    habits: bool = False
+    patterns: bool = False
+    options: bool = False
     light: bool = False
     embedding: bool = False
     paused: bool = False
@@ -70,6 +73,9 @@ class Action(BaseModel):
         "less",
         "retry",
         "import",
+        "accept",
+        "deny",
+        "reset",
     ]
     target: str = Field(min_length=1, max_length=64)
     days: int = Field(default=30, ge=1, le=365)
@@ -81,6 +87,8 @@ def read(db):
 
 
 def reset(db):
+    db.execute("DELETE FROM x_choices")
+    db.execute("DELETE FROM x_runs")
     db.execute("DELETE FROM x_destinations")
     db.execute("DELETE FROM x_notes")
     db.execute("UPDATE x_grant SET rev=rev+1,settings='{}'")
@@ -96,9 +104,19 @@ def configure(db, grant, versions):
     if old.rev != grant.rev:
         raise Conflict("授权已更新，请刷新。")
     if not grant.local and any(
-        (grant.light, grant.embedding, grant.recall, grant.discover)
+        (
+            grant.light,
+            grant.embedding,
+            grant.recall,
+            grant.discover,
+            grant.habits,
+            grant.patterns,
+            grant.options,
+        )
     ):
         raise Conflict("请先启用本地整理。")
+    if grant.options and not grant.recall:
+        raise Conflict("请先开启话题恢复。")
     if (grant.codex and not grant.discover) or (grant.future and not grant.codex):
         raise Conflict("请先开启本地发现并授权后台 Codex。")
     for service in ("light", "embedding"):
@@ -116,6 +134,8 @@ def configure(db, grant, versions):
         "UPDATE x_grant SET rev=rev+1,settings=?",
         (grant.model_dump_json(exclude={"rev"}),),
     )
+    if not grant.patterns:
+        db.execute("DELETE FROM x_choices WHERE decision='accept'")
     if not grant.codex:
         db.execute("DELETE FROM x_watches")
     if not grant.discover:
@@ -157,6 +177,7 @@ def capture(db, source, text, *, confirmed=False, local_only=False):
     )
     if not inserted.rowcount:
         return
+    continuity.index(db, source, text, kind)
     db.execute("INSERT INTO x_fts VALUES(?,?)", (source, recall.normalize(text)))
     if state == "material" and kind != "引用或假设":
         db.execute("UPDATE x_notes SET due=? WHERE state IN ('active','draft')", (now,))
@@ -177,10 +198,34 @@ def change(db, action):
     if not g.local or action.rev != g.rev:
         raise Conflict("授权变化，请刷新后再试。")
     op, sid = action.op, action.target
+    if op in ("accept", "deny", "reset"):
+        topic, _, pattern = sid.partition(":")
+        if (
+            not g.patterns
+            or g.paused
+            or not any(
+                p["topic"] == topic and p["pattern"] == pattern
+                for p in recall.patterns(db, int(time.time()))
+            )
+        ):
+            raise Conflict("习惯依据已失效，请刷新。")
+        if op == "accept" and pattern in recall.FORMATS:
+            db.execute(
+                "DELETE FROM x_choices WHERE topic=? AND pattern IN ('brief','steps','table','list') AND decision='accept'",
+                (topic,),
+            )
+        db.execute(
+            "DELETE FROM x_choices WHERE topic=? AND pattern=?", (topic, pattern)
+        )
+        if op != "reset":
+            db.execute("INSERT INTO x_choices VALUES(?,?,?)", (topic, pattern, op))
+        revise(db)
+        db.execute("UPDATE x_grant SET rev=rev+1")
+        return
     if op == "import":
         row = db.execute(
             """SELECT coalesce((SELECT text FROM facts WHERE source=m.id ORDER BY revision DESC LIMIT 1),text),
-             EXISTS(SELECT 1 FROM facts WHERE source=m.id) FROM messages m WHERE id=? AND role='user'""",
+             EXISTS(SELECT 1 FROM facts WHERE source=m.id) FROM messages m WHERE id=? AND role='user' AND id NOT IN (SELECT id FROM x_retired)""",
             (sid,),
         ).fetchone()
         if not row or g.paused:
@@ -279,6 +324,11 @@ def snapshot(db, versions, q=""):
         ]
     return {
         "grant": grant,
+        "resumable": continuity.resumable(db, grant),
+        "habits": recall.ordering(db, grant, now),
+        "patterns": recall.patterns(db, now)
+        if grant.local and grant.patterns and not grant.paused
+        else [],
         **exploration.snapshot(db, now),
         "services": versions,
         "mismatch": [

@@ -16,14 +16,14 @@ REPO = re.compile(
 )
 
 
-def prepare(db, topic, key, refs, payload, temporary):
+def prepare(db, topic, key, refs, payload, temporary, inputs=None):
     # Use saved file ownership, not arbitrary paths or model-supplied IDs.
     params = list(refs)
     selected = ",".join("?" for _ in params) or "NULL"
     rows = db.execute(
-        f"""SELECT f.id
+        f"""SELECT f.id,f.message
       FROM files f LEFT JOIN messages m ON m.id=f.message
-      WHERE f.raw IS NOT NULL AND f.expires>? AND
+      WHERE f.raw IS NOT NULL AND f.expires>? AND (m.id IS NULL OR m.id NOT IN (SELECT id FROM x_retired)) AND
         (f.ticket=? OR m.topic=? OR m.id IN ({selected}))
       ORDER BY f.ticket IS NOT NULL DESC, m.id IN ({selected}) DESC, m.seq DESC, f.rowid
       LIMIT 16""",
@@ -42,6 +42,8 @@ def prepare(db, topic, key, refs, payload, temporary):
         raw = picture or row["raw"]
         if len(raw) > budget and not current:
             continue
+        if inputs is not None and record["message"]:
+            inputs.add(record["message"])
         budget -= len(raw)
         prefix = "/input/" if current else "/reuse/"
         path = prefix + str(len(files) + 1) + "_" + name
@@ -52,14 +54,15 @@ def prepare(db, topic, key, refs, payload, temporary):
             "cut": bool(row["cut"]),
         }
     texts = [payload["当前问题"]]
-    texts.extend(
-        row[0]
-        for row in db.execute(
-            f"""SELECT text FROM messages WHERE role='user'
+    for r in db.execute(
+        f"""SELECT id,text FROM messages WHERE role='user' AND id NOT IN (SELECT id FROM x_retired)
         AND (topic=? OR id IN ({selected})) ORDER BY seq DESC LIMIT 16""",
-            (topic, *params),
-        )
-    )
+        (topic, *params),
+    ):
+        if REPO.search(r["text"]):
+            texts.append(r["text"])
+            if inputs is not None:
+                inputs.add(r["id"])
     repos = list(
         dict.fromkeys(
             repo.removesuffix(".git") for text in texts for repo in REPO.findall(text)

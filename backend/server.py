@@ -24,12 +24,16 @@ from . import (
     ark,
     attachments,
     briefing,
+    continuity,
     exploration,
     feishu_config,
+    ledger,
     mind,
     personal_tools,
     profile,
+    recall,
     stream,
+    vault,
     workspace,
 )
 from .feishu import Binding
@@ -88,6 +92,21 @@ class FeishuSetup(BaseModel):
 
 class FeishuConfirmation(BaseModel):
     code: str = Field(pattern=r"^[0-9A-F]{12}$")
+
+
+class PrivateTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: Text
+    consent: Literal[True]
+    history: list[tuple[Text, Annotated[str, StringConstraints(max_length=8000)]]] = (
+        Field(default_factory=list, max_length=4)
+    )
+
+
+class Removal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Ref
+    confirm: str | None = None
 
 
 class Memory(BaseModel):
@@ -464,7 +483,9 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             raise HTTPException(403, "本次未允许远程推理")
         # Use the normal concurrency and revocation checks. No conversation is saved.
         device, key = req.state.device, str(uuid4())
-        _, _, epoch = store.start(device, key, body.goal, [], [], None, new_topic=True)
+        _, _, epoch = store.start(
+            device, key, body.goal, [], [], None, new_topic=True, ephemeral=True
+        )
         try:
             question = model(
                 {
@@ -484,6 +505,84 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             if db.execute("SELECT epoch FROM policy").fetchone()[0] != epoch:
                 raise Conflict("资料已更新，请刷新页面")
         return {"question": question[:250]}
+
+    @app.post("/api/private-turn")
+    def private_turn(req: Request, body: PrivateTurn):
+        require(req)
+        device, key = req.state.device, str(uuid4())
+        _, payload, epoch = store.start(
+            device, key, body.question, [], [], None, new_topic=True, ephemeral=True
+        )
+        payload["近期对话"] = [
+            {"role": role, "text": text}
+            for q, a in body.history
+            for role, text in (("user", q), ("assistant", a))
+        ]
+        try:
+            if not store.active(device, key, epoch):
+                raise Conflict("本轮已取消。")
+            result = model(payload)
+            if not store.active(device, key, epoch):
+                raise Conflict("本轮已失效。")
+            return {"answer": result}
+        except (subprocess.SubprocessError, OSError, RuntimeError, UnicodeError):
+            raise HTTPException(502, "本次临时问答失败。") from None
+        finally:
+            with store.db() as db:
+                db.execute(
+                    "DELETE FROM requests WHERE id=? AND device=?", (key, device)
+                )
+
+    @app.get("/api/memory/export")
+    def export_memory(req: Request):
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401)
+            data = {
+                "format": 1,
+                "claims_ms": ledger.history(db),
+                "manual": [
+                    dict(r)
+                    for r in db.execute("SELECT * FROM facts ORDER BY created,revision")
+                ],
+                "sources": [
+                    dict(r)
+                    for r in db.execute("""SELECT id,topic,text,created FROM messages WHERE role='user'
+                        AND id IN (SELECT source FROM facts UNION SELECT source FROM x_claims) ORDER BY seq""")
+                ],
+                "attachments": [
+                    dict(r)
+                    for r in db.execute("""SELECT id,message,name,size,expires FROM files WHERE message IN
+                        (SELECT source FROM facts UNION SELECT source FROM x_claims)""")
+                ],
+                "reference_habits": [],
+            }
+            grant = mind.read(db)
+            if grant.patterns and grant.local and not grant.paused:
+                data["patterns"] = recall.patterns(db, int(time.time()))
+            if grant.habits and grant.local and not grant.paused:
+                data["reference_habits"] = recall.habits(db, int(time.time()))
+            return JSONResponse(
+                data,
+                headers={
+                    "Content-Disposition": 'attachment; filename="latentlink-memory.json"'
+                },
+            )
+
+    @app.get("/api/claims")
+    def claims(req: Request, at: int | None = None, known: int | None = None):
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401)
+            return {"items": ledger.view(db, at, known), "history": ledger.history(db)}
+
+    @app.post("/api/claims")
+    def save_claim(req: Request, body: ledger.Claim):
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401)
+            ledger.change(db, body)
+        return store.read()
 
     @app.post("/api/memory")
     def remember(req: Request, body: Memory):
@@ -569,6 +668,25 @@ def create_app(path=None, origin=None, model=generate, event_source=None):
             raise Conflict("授权或记忆发生变化，已丢弃本轮回答")
         require(req)
         return store.read()
+
+    @app.post("/api/erase")
+    def erase(req: Request, body: Removal):
+        with store.db() as db:
+            if not store.authenticated(db, req.state.device):
+                raise HTTPException(401)
+            plan = continuity.plan_delete(db, body.source)
+            token = digest(
+                json.dumps([plan, db.execute("SELECT epoch FROM policy").fetchone()[0]])
+            )
+            receipt = {k: len(v) if isinstance(v, list) else v for k, v in plan.items()}
+            if body.confirm is None:
+                return {**receipt, "token": token}
+            if body.confirm != token:
+                raise Conflict("受影响记录已变化，请重新核对。")
+            plan.pop("files")
+            logged = vault.record(db, **plan)
+            continuity.erase(db, **plan)
+            return {**receipt, "journal": logged}
 
     @app.post("/api/clear")
     def clear(req: Request):

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from . import continuity, vault
 from .store import Conflict
 
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)]
@@ -57,7 +58,12 @@ def update(store, device, body):
         )
         if not result.rowcount:
             raise Conflict("个人资料已在别处更改，请刷新页面再试")
-        db.execute("UPDATE policy SET epoch=epoch+1")
+        if body.revision:
+            retired = continuity.invalidate(db, [f"profile:{body.revision}"])
+            if retired:
+                vault.record(db, retire=retired)
+        else:
+            db.execute("UPDATE policy SET epoch=epoch+1")
         return read(db)
 
 

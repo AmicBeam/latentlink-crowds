@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from time import monotonic
 
-from . import attachments, workspace
+from . import attachments, continuity, workspace
 from .store import Conflict
 
 
@@ -91,6 +91,9 @@ async def turn(store, device, key, topic, epoch, body, source):
                     elif kind == "delta":
                         yield {"delta": text}
                     elif kind in ("stage", "writing", "update", "tool"):
+                        if kind == "tool":
+                            with store.db() as db:
+                                continuity.tool(db, key, epoch, text)
                         yield step(kind, text)
             finally:
                 await source.aclose()

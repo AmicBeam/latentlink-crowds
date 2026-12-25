@@ -14,3 +14,7 @@ logs/
 
 web/node_modules/
 web/dist/
+
+# Personal archive and independent deletion journal
+*.llbackup
+*.recovery

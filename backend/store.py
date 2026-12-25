@@ -9,7 +9,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import attachments, exploration, mind, recall
+from . import attachments, continuity, exploration, ledger, mind, recall, vault
 from .errors import Conflict
 
 
@@ -45,7 +45,11 @@ class Store:
                 + attachments.SCHEMA
                 + mind.SCHEMA
                 + exploration.SCHEMA
+                + ledger.SCHEMA
+                + continuity.SCHEMA
             )
+            db.execute("BEGIN IMMEDIATE")
+            continuity.migrate(db)
 
     @contextmanager
     def db(self):
@@ -112,14 +116,18 @@ class Store:
 
     def read(self):
         with self.db() as db:
+            ledger.refresh(db)
             activity = {
                 row[0]: json.loads(row[1])
                 for row in db.execute("SELECT message,steps FROM activities")
             }
+            continuity.expire(db)
+            retired = {r[0] for r in db.execute("SELECT id FROM x_retired")}
             linked = attachments.entries(db)
             entries = [
                 {
                     **dict(r),
+                    **({"retired": True} if r["id"] in retired else {}),
                     **({"files": linked[r["id"]]} if r["id"] in linked else {}),
                     "refs": json.loads(r["refs"]),
                     **({"activity": activity[r["id"]]} if r["id"] in activity else {}),
@@ -130,7 +138,15 @@ class Store:
                 dict(r)
                 for r in db.execute("SELECT * FROM facts ORDER BY created,revision")
             ]
-            return {"entries": entries, "facts": facts}
+            result = {"entries": entries, "facts": facts}
+            g = mind.read(db)
+            if g.recall and g.local and not g.paused:
+                result["resumable"] = continuity.resumable(db, g)
+            if (g.habits or g.patterns) and g.local and not g.paused:
+                result["habits"] = recall.ordering(db, g, int(time.time()))
+            if db.execute("SELECT 1 FROM x_claims").fetchone():
+                result["claims"] = ledger.view(db)
+            return result
 
     def remember(self, source, text, revision):
         with self.db() as db:
@@ -147,9 +163,33 @@ class Store:
                 "INSERT INTO facts VALUES (?,?,?,?,?)",
                 (source, current + 1, source, text, int(time.time())),
             )
-            db.execute("UPDATE policy SET epoch=epoch+1")
-
-            if db.execute("DELETE FROM x_notes WHERE id=?", (source,)).rowcount:
+            indexed = db.execute(
+                "SELECT 1 FROM x_notes WHERE id=?", (source,)
+            ).fetchone()
+            if (
+                current
+                or text
+                != db.execute(
+                    "SELECT text FROM messages WHERE id=?", (source,)
+                ).fetchone()[0]
+            ):
+                claims = {
+                    r[0]
+                    for r in db.execute(
+                        "SELECT id FROM x_claims WHERE source=?", (source,)
+                    )
+                }
+                review = continuity.related(db, claims)
+                db.executemany(
+                    "INSERT OR IGNORE INTO x_review_needed VALUES(?)",
+                    [(i,) for i in review],
+                )
+                retired = continuity.invalidate(db, [source], [source])
+                vault.record(db, retire=retired, manual=[source], review=review)
+            else:
+                db.execute("UPDATE policy SET epoch=epoch+1")
+                db.execute("DELETE FROM x_notes WHERE id=?", (source,))
+            if indexed:
                 mind.capture(db, source, text, confirmed=True, local_only=True)
 
     def clear(self):
@@ -158,6 +198,8 @@ class Store:
             db.execute(
                 "UPDATE introduction SET revision=revision+1,state='new',data=NULL"
             )
+            vault.record(db, clear=True)
+            db.execute("DELETE FROM x_review_needed")
             mind.reset(db)
             for table in ("files", "facts", "messages", "requests", "personal_tools"):
                 db.execute("DELETE FROM " + table)
@@ -173,10 +215,19 @@ class Store:
         device=None,
         *,
         new_topic=False,
+        inputs=None,
     ):
+        ledger.refresh(db)
+        if inputs is None:
+            inputs = set()
+        inputs.update(refs)
+        inputs.update(facts)
         refs = list(dict.fromkeys(refs))
         rows = [
-            db.execute("SELECT * FROM messages WHERE id=?", (ref,)).fetchone()
+            db.execute(
+                "SELECT * FROM messages WHERE id=? AND (role='user' OR id NOT IN (SELECT id FROM x_retired))",
+                (ref,),
+            ).fetchone()
             for ref in refs
         ]
         if None in rows:
@@ -187,21 +238,31 @@ class Store:
             raise Conflict("新话题不能同时接续引用，请选择一种方式")
         grants = mind.read(db)
         recover = grants.local and grants.recall and not grants.paused
+        pick = None
         if not refs and not new_topic:
             # Both clients resolve the same last committed turn, even after restart.
-            last = db.execute(
-                "SELECT topic FROM messages ORDER BY seq DESC LIMIT 1"
-            ).fetchone()
+            last = (
+                db.execute(
+                    """SELECT topic FROM requests WHERE state='done' AND EXISTS(SELECT 1 FROM messages m WHERE m.topic=requests.topic)
+                   ORDER BY rowid DESC LIMIT 1"""
+                ).fetchone()
+                or db.execute(
+                    "SELECT topic FROM messages ORDER BY seq DESC LIMIT 1"
+                ).fetchone()
+            )
             topic = last["topic"] if last else None
             if recover:
-                topic = recall.resume(db, question, topic)
+                if grants.options:
+                    pick = recall.option(db, question, inputs=inputs)
+                topic = pick[0] if pick else recall.resume(db, question, topic)
         # A cross-topic comparison only gets the selected texts.
         history = []
         if topic:
             recent = db.execute(
-                "SELECT * FROM messages WHERE topic=? ORDER BY seq DESC LIMIT 8",
+                "SELECT * FROM messages WHERE topic=? AND id NOT IN (SELECT id FROM x_retired) ORDER BY seq DESC LIMIT 8",
                 (topic,),
             ).fetchall()
+            inputs.update(r["id"] for r in recent)
             history = [
                 {"role": r["role"], "text": r["text"]}
                 for r in reversed(recent)
@@ -212,18 +273,35 @@ class Store:
             fact = db.execute(
                 "SELECT * FROM facts WHERE id=? ORDER BY revision DESC LIMIT 1", (fid,)
             ).fetchone()
+            current.append(fact["text"] if fact else ledger.selected(db, fid))
             if not fact:
-                raise Conflict("记忆已失效，请刷新")
-            current.append(fact["text"])
+                inputs.add(
+                    db.execute(
+                        "SELECT source FROM x_claims WHERE version=?", (fid,)
+                    ).fetchone()[0]
+                )
         payload = {
             "近期对话": history,
             "明确引用": [{"role": r["role"], "text": r["text"]} for r in rows],
             "已确认的当前记忆": current,
             "当前问题": question,
         }
+        if grants.patterns and grants.local and not grants.paused and topic:
+            style = recall.old_format(db, question, topic, inputs)
+            if style:
+                payload["本人在这个话题确认的格式"] = style
+        if pick:
+            payload["曾列出的候选方案，未经本人确认"] = pick[1]
         if recover and topic:
+            interruption = continuity.interrupted(db, topic)
+            if interruption:
+                payload["上轮执行回执"] = interruption
             evidence = recall.checkpoint(
-                db, topic, question, set(refs + facts) | {r["id"] for r in recent}
+                db,
+                topic,
+                question,
+                set(refs + facts) | {r["id"] for r in recent},
+                inputs=inputs,
             )
             if evidence:
                 payload["同话题早期记录"] = evidence
@@ -231,6 +309,8 @@ class Store:
             from .profile import selected
 
             payload["本轮个人资料"] = selected(db, **selection)
+            if selection["background"]:
+                inputs.add("profile:" + str(selection["revision"]))
         raw = json.dumps(payload, ensure_ascii=False)
         if len(raw) > 32000 and payload.pop("同话题早期记录", None):
             raw = json.dumps(payload, ensure_ascii=False)
@@ -279,22 +359,29 @@ class Store:
         *,
         new_topic=False,
         tools=False,
+        ephemeral=False,
     ):
         with self.db() as db:
             if not self.authenticated(db, device):
                 raise Conflict("请重新绑定设备")
+            inputs = set()
+            continuity.expire(db)
             topic, payload, current, epoch = self.context(
-                db, question, refs, facts, selection, media, device, new_topic=new_topic
+                db,
+                question,
+                refs,
+                facts,
+                selection,
+                media,
+                device,
+                new_topic=new_topic,
+                inputs=inputs,
             )
             # Direct sends resolve the selected context once in this transaction.
             # Older clients may pin a revision returned by /api/preview.
             if version is not None and current != version:
                 raise Conflict("上下文发生变化，请刷新后重新发送")
             now = int(time.time())
-            db.execute(
-                "UPDATE requests SET state='interrupted' WHERE state='running' AND created<?",
-                (now - 150,),
-            )
             if db.execute("SELECT 1 FROM requests WHERE id=?", (key,)).fetchone():
                 raise Conflict("这次请求已经提交，请刷新查看结果")
             if (
@@ -329,8 +416,28 @@ class Store:
                 from .workspace import prepare
 
                 payload["_workspace"] = prepare(
-                    db, topic, key, refs, payload, bool(media and media["temporary"])
+                    db,
+                    topic,
+                    key,
+                    refs,
+                    payload,
+                    bool(media and media["temporary"]),
+                    inputs=inputs,
                 )
+            if not ephemeral:
+                db.executemany(
+                    "INSERT INTO x_inputs VALUES(?,?)", [(key, i) for i in inputs]
+                )
+                g = mind.read(db)
+                if (
+                    g.local
+                    and g.recall
+                    and not g.paused
+                    and not (media and media["temporary"])
+                ):
+                    db.execute(
+                        "INSERT INTO x_runs(ticket,epoch) VALUES(?,?)", (key, epoch)
+                    )
             return topic, payload, epoch
 
     def active(self, device, key, epoch, *, state="running"):
@@ -356,6 +463,7 @@ class Store:
         outputs=(),
     ):
         with self.db() as db:
+            ledger.refresh(db)
             current = db.execute("SELECT epoch FROM policy").fetchone()[0]
             valid = bool(answer) and epoch == current and self.authenticated(db, device)
             change = db.execute(
@@ -364,6 +472,7 @@ class Store:
                 ("done" if valid else "discarded", key, topic, device),
             )
             if change.rowcount != 1 or not valid:
+                db.execute("DELETE FROM x_inputs WHERE ticket=?", (key,))
                 db.execute("DELETE FROM files WHERE ticket=?", (key,))
                 return False
             for role, text, links in [
@@ -383,6 +492,7 @@ class Store:
                     ),
                 )
                 if role == "user":
+                    asked = message
                     attachments.commit(db, key, message, temporary, [])
                     if not temporary:
                         mind.capture(db, message, text)
@@ -393,6 +503,7 @@ class Store:
                         "INSERT INTO activities VALUES (?,?)",
                         (message, json.dumps(activity)),
                     )
+            continuity.commit(db, key, asked, message, topic)
             return True
 
 

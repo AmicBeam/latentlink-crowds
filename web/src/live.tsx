@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
-import { Discovery } from "./discovery";
+import { LedgerPanel, PrivateTurn, type Claim, type Habit } from "./ledger";
+import { Discovery, type Resume } from "./discovery";
 import { PersonalTools } from "./personal-tools";
 import { TopicRail } from "./workbench";
 import {
@@ -28,7 +29,21 @@ type Fact = {
   revision: number;
   created: number;
 };
-type Workspace = { entries: Entry[]; facts: Fact[] };
+type Removal = {
+  messages: number;
+  claims: number;
+  review: number;
+  files: number;
+  token: string;
+  journal?: boolean;
+};
+type Workspace = {
+  resumable?: Resume[];
+  claims?: Claim[];
+  habits?: Habit[];
+  entries: Entry[];
+  facts: Fact[];
+};
 type Input = Partial<Media> & {
   personal?: { revision: number; style: boolean; background: boolean };
   question: string;
@@ -75,6 +90,7 @@ export function Live() {
   const [setup, showSetup] = useState(false);
   const [style, useStylePref] = useState(true);
   const [background, includeBackground] = useState(false);
+  const [generation, bump] = useState(0);
   const [selected, choose] = useState<string[]>([]);
   type BotState = "linked" | "available" | "setup";
   type Status = { authorized: boolean; feishu?: BotState; online?: boolean };
@@ -145,7 +161,15 @@ export function Live() {
   }, [panel, collapsed, setup]);
   function replace(next: Workspace) {
     setSpace(next);
-    choose((ids) => ids.filter((id) => next.facts.some((f) => f.id === id)));
+    choose((ids) =>
+      ids.filter(
+        (id) =>
+          next.facts.some((f) => f.id === id) ||
+          next.claims?.some(
+            (c) => c.version === id && !c.disputed && !c.review,
+          ),
+      ),
+    );
   }
   async function reload() {
     const status = await api<Status>("status");
@@ -184,6 +208,44 @@ export function Live() {
       source,
       text: m?.text ?? source.text,
       revision: m?.revision ?? 0,
+    });
+  }
+  function erase(entry: Entry) {
+    void perform(async () => {
+      const source = entry.id;
+      const p = await api<Removal>("erase", { source });
+      if (
+        !confirm(
+          "删除这条原话和直接或间接用过它的回答？共 " +
+            p.messages +
+            " 条消息、" +
+            p.claims +
+            " 项事实（含全部版本）、" +
+            p.files +
+            " 份附件。另有 " +
+            p.review +
+            " 项关联事实会暂停使用。其他本人发言保留。操作无法撤销，已发送到飞书、模型和导出的副本无法收回。",
+        )
+      )
+        return;
+      const result = await api<Removal>("erase", { source, confirm: p.token });
+      bump((v) => v + 1);
+      setEdit(undefined);
+      setRestore(undefined);
+      replace(await api<Workspace>("workspace"));
+      alert(
+        "已从 X 删除 " +
+          result.messages +
+          " 条消息、" +
+          result.claims +
+          " 项事实、" +
+          result.files +
+          " 份附件。" +
+          (result.journal
+            ? "已登记备份恢复排除项，现存备份文件仍含原始密文。"
+            : "没有已登记的有效备份。") +
+          " 外部副本需另行处理。",
+      );
     });
   }
   function saveProfile(profile: Profile | null) {
@@ -371,6 +433,7 @@ export function Live() {
             )}
             <div hidden={setup} className={collapsed ? "desk folded" : "desk"}>
               <TopicRail
+                habits={space.habits}
                 entries={entries}
                 latest={() => chat.current?.latest()}
                 open={(id) => chat.current?.openTopic(id)}
@@ -429,6 +492,8 @@ export function Live() {
                   entries={entries}
                   save={() => {}}
                   remote={{
+                    habits: space.habits,
+                    erase,
                     remember,
                     prepare,
                     busy,
@@ -468,7 +533,65 @@ export function Live() {
                       (panel === "memory" ? " chosen" : "")
                     }
                   >
+                    <PrivateTurn api={api} />
+                    {space.resumable?.some(
+                      (r) => r.sources.length || r.interruption,
+                    ) && (
+                      <details className="ledger">
+                        <summary>接续话题</summary>
+                        <p>
+                          从本地已整理的原话中定位目标、约束和未完成事项。选择话题后可插入引用。
+                        </p>
+                        {space.resumable
+                          .filter((r) => r.sources.length || r.interruption)
+                          .map((r) => (
+                            <article key={r.topic}>
+                              <button
+                                disabled={
+                                  !entries.some((e) => e.topic === r.topic)
+                                }
+                                onClick={() => chat.current?.openTopic(r.topic)}
+                              >
+                                {entries
+                                  .find((e) => e.topic === r.topic)
+                                  ?.text.slice(0, 48) ?? "中断的未保存话题"}
+                              </button>
+                              {r.interruption && (
+                                <p>
+                                  {r.interruption.状态}
+                                  <br />
+                                  {r.interruption.工具事件.join("、")}
+                                </p>
+                              )}
+                              <details>
+                                <summary>
+                                  最近 {r.sources.length} 条依据
+                                </summary>
+                                {r.sources.map((id) => (
+                                  <p key={id}>
+                                    {current.get(id)?.text ??
+                                      entries.find((e) => e.id === id)?.text}
+                                  </p>
+                                ))}
+                              </details>
+                            </article>
+                          ))}
+                      </details>
+                    )}
+                    <LedgerPanel
+                      key={"ledger" + generation}
+                      api={api}
+                      entries={entries}
+                      reload={async () =>
+                        replace(await api<Workspace>("workspace"))
+                      }
+                      habits={space.habits || []}
+                    />
                     <Discovery
+                      key={"discovery" + generation}
+                      setHabits={(habits, resumable) =>
+                        setSpace((s) => (s ? { ...s, habits, resumable } : s))
+                      }
                       api={api}
                       entries={entries}
                       disabled={busy}
@@ -553,7 +676,42 @@ export function Live() {
                           .toLowerCase()
                           .includes(memoryFilter.trim().toLowerCase()),
                       ) && <p>没有匹配的记忆</p>}
-                    {!current.size && (
+                    {space.claims
+                      ?.filter((c) =>
+                        [c.subject, c.property, c.value, c.scope]
+                          .join(" ")
+                          .includes(memoryFilter.trim()),
+                      )
+                      .map((c) => (
+                        <section className="box" key={c.id}>
+                          <label className="inline">
+                            <input
+                              type="checkbox"
+                              checked={selected.includes(c.version)}
+                              disabled={
+                                busy ||
+                                c.disputed ||
+                                c.review ||
+                                (!selected.includes(c.version) &&
+                                  selected.length >= 6)
+                              }
+                              onChange={(e) =>
+                                choose(
+                                  e.target.checked
+                                    ? [...selected, c.version]
+                                    : selected.filter((i) => i !== c.version),
+                                )
+                              }
+                            />
+                            <span>
+                              {c.subject} · {c.property} · {c.value} {c.scope}{" "}
+                              {c.disputed && "（存在争议）"}
+                              {c.review && "（待复核）"}
+                            </span>
+                          </label>
+                        </section>
+                      ))}
+                    {!current.size && !space.claims?.length && (
                       <p>
                         点击自己消息旁的「记忆」确认一条记录。下次提问前可勾选带入，也可以随时更正。
                       </p>

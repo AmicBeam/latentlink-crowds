@@ -20,6 +20,7 @@ export type Attachment = {
   body?: string;
 };
 export type Entry = {
+  retired?: boolean;
   files?: Attachment[];
   activity?: Activity[];
   id: string;

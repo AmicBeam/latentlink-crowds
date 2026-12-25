@@ -25,6 +25,19 @@ CREATE TABLE IF NOT EXISTS x_reports(
  signature TEXT NOT NULL,action TEXT NOT NULL,summary TEXT NOT NULL,basis TEXT NOT NULL,
  next_step TEXT NOT NULL,url TEXT,created INTEGER,feedback TEXT NOT NULL DEFAULT '',
  delivery TEXT NOT NULL, batch TEXT, UNIQUE(source,signature));
+CREATE TABLE IF NOT EXISTS x_questions(
+ report INTEGER PRIMARY KEY REFERENCES x_reports(id) ON DELETE CASCADE,
+ approved INTEGER NOT NULL,due INTEGER NOT NULL,status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS x_reviews(
+ source TEXT REFERENCES x_watches(source) ON DELETE CASCADE,
+ question INTEGER REFERENCES x_questions(report) ON DELETE CASCADE,
+ stage TEXT, created INTEGER, status TEXT, tokens INTEGER);
+CREATE TABLE IF NOT EXISTS x_answers(
+ answer INTEGER PRIMARY KEY REFERENCES x_reports(id) ON DELETE CASCADE,
+ question INTEGER REFERENCES x_questions(report) ON DELETE CASCADE);
+CREATE TRIGGER IF NOT EXISTS drop_question BEFORE DELETE ON x_questions BEGIN
+ DELETE FROM x_reports WHERE id IN (SELECT answer FROM x_answers WHERE question=old.report);
+END;
 CREATE TABLE IF NOT EXISTS x_dependencies(
  report INTEGER REFERENCES x_reports(id) ON DELETE CASCADE,
  source TEXT REFERENCES x_watches(source) ON DELETE CASCADE,
@@ -47,7 +60,19 @@ END;
 class Control(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     rev: int = Field(ge=0)
-    op: Literal["allow", "remove", "now", "dismiss", "useful", "wrong", "less"]
+    question: str = Field(default="", max_length=420)
+    op: Literal[
+        "approve",
+        "decline",
+        "stop",
+        "allow",
+        "remove",
+        "now",
+        "dismiss",
+        "useful",
+        "wrong",
+        "less",
+    ]
     target: str = Field(min_length=1, max_length=64)
     topic: str = Field(default="", max_length=180)
     domain: str = Field(default="", max_length=180)
@@ -78,18 +103,47 @@ def change(db, body, recipient="", now=None):
     if g.rev != body.rev or not g.codex:
         raise Conflict("后台授权已变化，请刷新。")
     sid = body.target
+    if body.op in ("approve", "decline", "stop"):
+        r = db.execute(
+            """SELECT r.summary, q.approved FROM x_reports r LEFT JOIN x_questions q ON q.report=r.id
+         WHERE r.id=? AND r.action='agenda' AND r.feedback='' AND NOT EXISTS
+         (SELECT 1 FROM x_dependencies d JOIN x_watches w ON w.source=d.source WHERE d.report=r.id AND w.deadline<=?)""",
+            (sid, now),
+        ).fetchone()
+        if not r or (body.op == "stop") != (r["approved"] is not None):
+            raise Conflict("该问题已处理或授权已变化。")
+        if body.op == "approve":
+            if (
+                not enabled(g)
+                or not body.question
+                or body.question != r["summary"].strip()
+            ):
+                raise Conflict("请重新确认问题与后台授权。")
+            db.execute(
+                "INSERT INTO x_questions VALUES(?,?,?,?)", (sid, now, now, "等待研究")
+            )
+        else:
+            db.execute("UPDATE x_reports SET feedback=? WHERE id=?", (body.op, sid))
+            db.execute("DELETE FROM x_questions WHERE report=?", (sid,))
+        db.execute("UPDATE x_grant SET rev=rev+1")
+        return
     if body.op in ("dismiss", "useful", "wrong", "less"):
         if not db.execute(
             """UPDATE x_reports SET feedback=?,delivery=CASE WHEN delivery IN ('instant','digest') THEN 'inbox' ELSE delivery END
-                             WHERE id=? AND feedback=''""",
+                             WHERE id=? AND feedback='' AND action!='agenda'""",
             (body.op, sid),
         ).rowcount:
             raise Conflict("这条发现已处理。")
         if body.op == "less":
-            db.execute(
-                "UPDATE x_watches SET due=max(due,?) WHERE source=(SELECT source FROM x_reports WHERE id=?) AND stage='plan'",
+            scheduled = db.execute(
+                "UPDATE x_questions SET due=max(due,?) WHERE report=(SELECT question FROM x_answers WHERE answer=?)",
                 (now + 72 * 3600, sid),
             )
+            if not scheduled.rowcount:
+                db.execute(
+                    "UPDATE x_watches SET due=max(due,?) WHERE source=(SELECT source FROM x_reports WHERE id=?) AND stage='plan'",
+                    (now + 72 * 3600, sid),
+                )
         return
     if body.op == "remove":
         db.execute("DELETE FROM x_watches WHERE source=?", (sid,))
@@ -164,10 +218,34 @@ def snapshot(db, now):
                 (r["id"],),
             )
         ]
-        reports.append({**dict(r), "references": citations})
+        q = db.execute(
+            "SELECT approved,due,status FROM x_questions WHERE report=?", (r["id"],)
+        ).fetchone()
+        deadline = db.execute(
+            "SELECT min(w.deadline) FROM x_dependencies d JOIN x_watches w ON w.source=d.source WHERE d.report=?",
+            (r["id"],),
+        ).fetchone()[0]
+        reports.append(
+            {
+                **dict(r),
+                "references": citations,
+                "research": dict(q) if q else None,
+                "deadline": deadline,
+            }
+        )
     return {
         "watches": watches,
         "reports": reports,
+        "activity": [
+            dict(r)
+            for r in db.execute(
+                """SELECT a.source,r.summary as question,a.stage,a.created,a.status,a.tokens FROM x_reviews a
+              LEFT JOIN x_reports r ON r.id=a.question JOIN x_watches w ON w.source=a.source
+              WHERE w.deadline>? AND (a.question IS NULL OR NOT EXISTS(SELECT 1 FROM x_dependencies d JOIN x_watches b ON d.source=b.source
+                 WHERE d.report=a.question AND b.deadline<=?)) ORDER BY a.rowid DESC LIMIT 50""",
+                (now, now),
+            )
+        ],
         "web_actions": db.execute(
             "SELECT coalesce(sum(actions),0) FROM x_web_counts WHERE day=?",
             (mind.today(now),),
@@ -177,6 +255,11 @@ def snapshot(db, now):
 
 def expire(db, now):
     db.execute("DELETE FROM x_watches WHERE deadline<=?", (now,))
+    db.execute(
+        """UPDATE x_questions SET status='执行中断，等待复查' WHERE status='研究中'
+        AND report IN (SELECT r.id FROM x_reports r JOIN x_watches w ON r.source=w.source WHERE w.lease IS NULL OR w.lease_end<=?)""",
+        (now,),
+    )
     db.execute("DELETE FROM x_web_counts WHERE day<?", (mind.today(now),))
     db.execute(
         "UPDATE x_reports SET delivery='inbox' WHERE delivery IN ('instant','digest') AND created<?",
@@ -204,11 +287,24 @@ def reserve(db, now):
     day = mind.today(now)
     if mind.spent(db, day, "codex") >= mind.LIMITS[grant.level]:
         return
+    # Separate alarm. Only explicitly approved questions can reach this path.
+    q = db.execute(
+        """SELECT q.report,r.source,r.summary,q.due FROM x_questions q JOIN x_reports r ON r.id=q.report
+        WHERE q.due<=? AND r.feedback='' ORDER BY q.due,q.report LIMIT 1""",
+        (now,),
+    ).fetchone()
     w = db.execute(
         """SELECT w.*,n.state FROM x_watches w JOIN x_notes n ON n.id=w.source WHERE w.due<=?
         ORDER BY CASE stage WHEN 'evaluate' THEN 0 WHEN 'web' THEN 1 ELSE 2 END, due, source LIMIT 1""",
         (now,),
     ).fetchone()
+    if q and (not w or (w["stage"] == "plan" and q["due"] <= w["due"])):
+        w = db.execute(
+            """SELECT w.*,n.state FROM x_watches w JOIN x_notes n ON n.id=w.source WHERE w.source=?""",
+            (q["source"],),
+        ).fetchone()
+    else:
+        q = None
     if not w:
         return
     sid, stage = w["source"], w["stage"]
@@ -221,14 +317,50 @@ def reserve(db, now):
         and w["topic"]
         and web_count < {"节约": 1, "标准": 3, "积极": 6}[grant.level]
     )
-    if stage == "web" and not web_ok:
+    if not q and stage == "web" and not web_ok:
         db.execute(
             "UPDATE x_watches SET status='外查额度不足或权限变化',due=? WHERE source=?",
             (now + 3600, sid),
         )
         return
     ids = [sid]
-    if stage == "web":
+    if q:
+        rows = list(
+            db.execute(
+                """SELECT n.id,n.text,n.kind,m.created FROM x_dependencies d JOIN x_notes n ON n.id=d.source
+            JOIN messages m ON m.id=n.id WHERE d.report=? AND d.cited=1 ORDER BY n.id=? DESC,n.id""",
+                (q["report"], sid),
+            )
+        )
+        ids = [r["id"] for r in rows]
+        if not ids or ids[0] != sid:
+            raise Conflict("问题依据已失效。")
+        payload = {
+            "stage": "review",
+            "approved_question": q["summary"],
+            "commissioned": True,
+            "trigger": "clock",
+            "today": day,
+            "topic": "",
+            "public_evidence": None,
+            "records": [
+                {"text": r["text"], "type": r["kind"], "date": mind.today(r["created"])}
+                for r in rows
+            ],
+            "previous": [
+                dict(r)
+                for r in db.execute(
+                    """SELECT summary,feedback FROM x_reports r JOIN x_answers a ON r.id=a.answer
+                        WHERE a.question=? ORDER BY r.created DESC LIMIT 3""",
+                    (q["report"],),
+                )
+            ],
+        }
+        db.execute(
+            "UPDATE x_questions SET due=?,status='研究中' WHERE report=?",
+            (now + 86400, q["report"]),
+        )
+    elif stage == "web":
         payload = {"stage": "web", "domain": w["domain"], "topic": w["topic"]}
         db.execute(
             "INSERT INTO x_web_counts VALUES(?,?,1,0) ON CONFLICT(day,source) DO UPDATE SET tasks=tasks+1",
@@ -248,7 +380,7 @@ def reserve(db, now):
         ids = [r["id"] for r in rows]
         previous = []
         for prior in db.execute(
-            "SELECT id,summary,feedback FROM x_reports WHERE source=? ORDER BY created DESC LIMIT 4",
+            "SELECT id,summary,feedback FROM x_reports WHERE source=? AND action!='agenda' AND id NOT IN (SELECT answer FROM x_answers) ORDER BY created DESC LIMIT 4",
             (sid,),
         ):
             dependencies = {
@@ -277,16 +409,23 @@ def reserve(db, now):
             "previous": previous,
         }
     lease = str(uuid4())
-    db.execute(
-        """UPDATE x_watches SET lease=?,lease_end=?,status='执行中',events=0 WHERE source=?""",
-        (lease, now + 180, sid),
-    )
+    if q:
+        db.execute(
+            "UPDATE x_watches SET lease=?,lease_end=? WHERE source=?",
+            (lease, now + 180, sid),
+        )
+    else:
+        db.execute(
+            """UPDATE x_watches SET lease=?,lease_end=?,status='执行中',events=0 WHERE source=?""",
+            (lease, now + 180, sid),
+        )
     db.execute(
         """INSERT INTO x_usage VALUES(?,'codex',1,0,1) ON CONFLICT(day,service) DO UPDATE SET calls=calls+1,unknown=unknown+1""",
         (day,),
     )
     return {
         "source": sid,
+        "question": q["report"] if q else None,
         "lease": lease,
         "rev": grant.rev,
         "day": day,
@@ -298,6 +437,16 @@ def reserve(db, now):
 def authorized(db, job, now):
     g = mind.read(db)
     if g.rev != job["rev"] or not enabled(g):
+        if job.get("question"):
+            if db.execute(
+                "UPDATE x_watches SET lease=NULL,lease_end=NULL WHERE lease=?",
+                (job["lease"],),
+            ).rowcount:
+                db.execute(
+                    "UPDATE x_questions SET status='授权变化，结果作废',due=? WHERE report=?",
+                    (now + 3600, job["question"]),
+                )
+            return
         db.execute(
             "UPDATE x_watches SET lease=NULL,lease_end=NULL,stage='plan',receipt=NULL,status='授权变化，结果作废',due=? WHERE lease=?",
             (now + 3600, job["lease"]),
@@ -331,8 +480,9 @@ def finish(db, job, response, now):
     due = now + 86400
     empty = w["empty"]
     status = "未取得可验证结果，稍后复查"
+    question = job.get("question")
     if response.get("result") is not None:
-        if w["stage"] == "web":
+        if not question and w["stage"] == "web":
             evidence = observer.Evidence.model_validate(response["result"])
             if not (
                 response.get("searches")
@@ -348,6 +498,8 @@ def finish(db, job, response, now):
             stage, due, status = "evaluate", now, "已核对来源，等待评估"
         else:
             decision = observer.Decision.model_validate(response["result"])
+            if question and decision.action not in ("silent", "publish"):
+                raise ValueError("approved question only permits private review")
             indices = set(decision.references)
             if (
                 decision.action != "silent" and 0 not in indices
@@ -373,15 +525,25 @@ def finish(db, job, response, now):
                     and decision.summary not in job["payload"]["records"][0]["text"]
                 ):
                     raise ValueError("unverified quote")
-                url = json.loads(w["receipt"])["url"] if w["receipt"] else None
+                url = (
+                    json.loads(w["receipt"])["url"]
+                    if not question and w["receipt"]
+                    else None
+                )
                 # Same underlying sources and public revision cannot notify again on a rephrase.
                 key = [decision.action, sorted(job["ids"][i] for i in indices), url]
+                if decision.action == "agenda":
+                    # A suggestion cannot set its own research cadence.
+                    due = now + 86400
+                if question:
+                    key.extend([question, decision.summary])
                 if url:
                     key.append(json.loads(w["receipt"])["excerpt"])
                 signature = hashlib.sha256(json.dumps(key).encode()).hexdigest()
                 mode = (
                     w["channel"]
-                    if decision.notify
+                    if not question
+                    and decision.notify
                     and decision.action == "publish"
                     and job["payload"]["commissioned"]
                     else "inbox"
@@ -409,9 +571,45 @@ def finish(db, job, response, now):
                             for i, s in enumerate(job["ids"])
                         ],
                     )
-                    status, empty = "发现已保存", 0
+                    if question:
+                        db.execute(
+                            "INSERT INTO x_answers VALUES(?,?)",
+                            (cur.lastrowid, question),
+                        )
+                    status, empty = (
+                        (
+                            "提案待本人授权"
+                            if decision.action == "agenda"
+                            else "发现已保存"
+                        ),
+                        0,
+                    )
                 else:
                     status = "相同依据已处理"
+    db.execute(
+        "INSERT INTO x_reviews VALUES(?,?,?,?,?,?)",
+        (
+            sid,
+            question,
+            job["payload"]["stage"],
+            now,
+            status,
+            tokens if type(tokens) is int and 0 <= tokens < 10**8 else None,
+        ),
+    )
+    db.execute(
+        "DELETE FROM x_reviews WHERE rowid <= (SELECT rowid FROM x_reviews ORDER BY rowid DESC LIMIT 1 OFFSET 50)"
+    )
+    if question:
+        db.execute(
+            "UPDATE x_questions SET status=?,due=? WHERE report=?",
+            (status, due, question),
+        )
+        db.execute(
+            "UPDATE x_watches SET lease=NULL,lease_end=NULL WHERE lease=?",
+            (job["lease"],),
+        )
+        return
     if stage == "plan" and job["payload"]["stage"] == "plan" and response.get("result"):
         # Group a burst of opted-in material into the same review. Tracked questions
         # always keep their own alarm and independent web/notification permissions.
