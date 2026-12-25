@@ -57,7 +57,7 @@ header {
   background: #fff;
 }
 .bar,
-nav,
+.bar > nav,
 .brand,
 .heading,
 .sub,
@@ -96,16 +96,16 @@ nav,
   align-self: flex-end;
   margin-bottom: 8px;
 }
-nav {
+.bar > nav {
   gap: 12px;
 }
-nav button,
+.bar > nav button,
 .profile {
   color: #5a6474;
   padding: 10px 16px;
   border-radius: 99px;
 }
-nav button[aria-current] {
+.bar > nav button[aria-current] {
   background: #d7f7ed;
   color: #10564f;
 }
@@ -361,7 +361,7 @@ label {
   margin: 16px 0;
 }
 textarea,
-input,
+input:where(:not([type="checkbox"])),
 select {
   width: 100%;
   padding: 11px 12px;
@@ -381,7 +381,7 @@ textarea {
   gap: 8px;
   align-items: center;
 }
-.inline input {
+input[type="checkbox"] {
   width: 19px;
   height: 19px;
   margin: 0;
@@ -413,10 +413,10 @@ form .solid {
   .bar {
     padding: 0 22px;
   }
-  nav {
+  .bar > nav {
     gap: 0;
   }
-  nav button {
+  .bar > nav button {
     padding: 10px;
   }
   .brand small {
@@ -424,7 +424,7 @@ form .solid {
   }
 }
 @media (max-width: 740px) {
-  nav {
+  .bar > nav {
     position: fixed;
     left: 0;
     bottom: 0;
@@ -435,7 +435,7 @@ form .solid {
     padding: 7px 12px calc(7px + env(safe-area-inset-bottom));
     justify-content: space-around;
   }
-  nav button {
+  .bar > nav button {
     font-size: 12px;
     flex-direction: column;
     gap: 2px;
@@ -443,7 +443,7 @@ form .solid {
     width: 21%;
     border-radius: 14px;
   }
-  nav button svg {
+  .bar > nav button svg {
     width: 21px;
     height: 21px;
   }

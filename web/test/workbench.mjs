@@ -239,6 +239,26 @@ for i in range(28):
   await page.getByLabel("恢复同话题早期记录").click();
   await topicResume.waitFor({ state: "detached" });
   await page.getByLabel("Codex 后台自主探索").click();
+  await page.getByLabel("自动加入今后新提问").waitFor();
+  for (const width of [980, 320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const overflow = await page.locator(".discover").evaluate((panel) => {
+      const bad = [];
+      if (panel.scrollWidth > panel.clientWidth + 1) bad.push("panel");
+      const tabs = panel.querySelector("nav");
+      if (getComputedStyle(tabs).position === "fixed") bad.push("tabs");
+      for (const box of panel.querySelectorAll('input[type="checkbox"]')) {
+        const label = box.closest("label");
+        if (
+          box.offsetWidth > 28 ||
+          label.scrollWidth > label.clientWidth + 1 ||
+          label.offsetHeight > 60
+        ) bad.push(label.textContent);
+      }
+      return bad;
+    });
+    assert.deepEqual(overflow, [], "Permission layout at " + width);
+  }
   await click("整理");
   const target = page
     .locator(".discover article")

@@ -5,15 +5,15 @@
   .brand small {
     display: none;
   }
-  nav {
+  .bar > nav {
     gap: 0;
   }
-  nav button {
+  .bar > nav button {
     padding: 10px 8px;
   }
 }
 @media (min-width: 741px) and (max-width: 815px) {
-  nav button {
+  .bar > nav button {
     flex-direction: column;
     gap: 1px;
     padding: 8px 13px;
