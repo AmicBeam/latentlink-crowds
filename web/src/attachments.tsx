@@ -299,6 +299,33 @@ export function useFiles() {
   };
 }
 
+export function DraftAttachments({
+  state,
+  busy,
+}: {
+  state: ReturnType<typeof useFiles>;
+  busy: boolean;
+}) {
+  const disabled = busy || state.loading;
+  return (
+    <>
+      <Files items={state.items} busy={disabled} onRemove={state.drop} />
+      {state.items.length > 0 && (
+        <label className="inline">
+          <input
+            type="checkbox"
+            checked={state.media.temporary}
+            disabled={disabled}
+            onChange={(e) => state.keep(e.target.checked)}
+          />
+          原件仅用于本轮，结束后移除
+        </label>
+      )}
+      {state.error && <p role="alert">{state.error}</p>}
+    </>
+  );
+}
+
 export function AttachmentPanel({
   state,
   busy,
@@ -310,7 +337,6 @@ export function AttachmentPanel({
   const disabled = busy || state.loading;
   return (
     <div className="attachmentPanel">
-      <Files items={state.items} busy={disabled} onRemove={state.drop} />
       <div className="attachmentTools">
         <input
           hidden
@@ -327,6 +353,7 @@ export function AttachmentPanel({
         />
         <button
           type="button"
+          aria-label={state.loading ? "解析中…" : "图片 / 文件"}
           title="每轮最多 4 份，单份 8 MiB，合计 16 MiB"
           disabled={disabled}
           onClick={() => picker.current?.click()}
@@ -350,18 +377,6 @@ export function AttachmentPanel({
           </select>
         </label>
       </div>
-      {state.items.length > 0 && (
-        <label className="inline">
-          <input
-            type="checkbox"
-            checked={state.media.temporary}
-            disabled={disabled}
-            onChange={(e) => state.keep(e.target.checked)}
-          />
-          原件仅用于本轮，结束后移除
-        </label>
-      )}
-      {state.error && <p role="alert">{state.error}</p>}
     </div>
   );
 }

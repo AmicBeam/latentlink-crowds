@@ -37,10 +37,10 @@
 }
 .attachmentTools select,
 .attachmentTools button,
-.attachmentPanel label.inline {
+.composeContext label.inline {
   font-size: 13px;
 }
-.attachmentPanel label.inline {
+.composeContext label.inline {
   margin: 8px 0;
 }
 .files {

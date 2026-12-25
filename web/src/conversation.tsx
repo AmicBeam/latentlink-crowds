@@ -6,7 +6,13 @@ import {
   type Ref,
 } from "react";
 import { ArrowUp, Check, History, Quote, Search, X } from "lucide-react";
-import { AttachmentPanel, Files, useFiles, type Media } from "./attachments";
+import {
+  AttachmentPanel,
+  DraftAttachments,
+  Files,
+  useFiles,
+  type Media,
+} from "./attachments";
 import { Reply, CopyReply, Progress } from "./reply";
 import {
   appendEntry,
@@ -100,6 +106,17 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
       node.scrollTop = node.scrollHeight;
     previous.current = !!pending;
   }, [visible, entries.length, pending]);
+
+  useEffect(() => {
+    const node = stream.current;
+    if (!node || !visible || !remote) return;
+    const resize = new ResizeObserver(() => {
+      if (follow.current && node.clientHeight)
+        node.scrollTop = node.scrollHeight;
+    });
+    resize.observe(node);
+    return () => resize.disconnect();
+  }, [visible, !!remote]);
 
   useImperativeHandle(ref, () => ({
     openTopic: (id) => {
@@ -346,8 +363,11 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
           write("");
         }}
       >
+        <div className="composeContext">
+          {remote && <DraftAttachments state={files} busy={remote.busy} />}
+          <div className="chips">{refs.map((id) => chip(id, true))}</div>
+        </div>
         {remote && <AttachmentPanel state={files} busy={remote.busy} />}
-        <div className="chips">{refs.map((id) => chip(id, true))}</div>
         <textarea
           aria-label="主会话输入"
           ref={field}
@@ -380,7 +400,7 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
           }
         />
         <div className="composeActions">
-          <button type="button" onClick={() => open()}>
+          <button type="button" aria-label="话题列表" onClick={() => open()}>
             <History size={17} />
             话题列表
           </button>
@@ -400,6 +420,7 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
           )}
           <button
             type="submit"
+            aria-label={remote ? (remote.busy ? "处理中" : "发送") : "本地发送"}
             disabled={!canSend || missing || remote?.busy || files.loading}
           >
             {remote ? (remote.busy ? "处理中" : "发送") : "本地发送"}{" "}
@@ -413,7 +434,7 @@ export function Conversation({ visible, entries, save, remote, ref }: Props) {
           30 分钟。
         </p>
       )}
-      <p className="chatNote">
+      <p className="chatNote" role={missing ? "alert" : undefined}>
         {missing
           ? "请先移除已失效的引用。"
           : remote

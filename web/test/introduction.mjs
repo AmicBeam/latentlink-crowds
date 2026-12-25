@@ -75,6 +75,7 @@ try {
   await click("跳过，直接开始");
   await page.locator(".compose").waitFor();
   await page.reload();
+  await click("打开记忆");
   await click("让 X 了解我");
   await click("改善流程");
   await page
@@ -96,7 +97,7 @@ try {
   await page.getByText("摄影", { exact: true }).waitFor();
   await snapshot("review");
   await click("确认保存");
-  await page.locator(".compose").waitFor();
+  await page.getByRole("button", { name: "我的资料与偏好" }).waitFor();
   await page.reload();
   await page.getByLabel("主会话输入").fill("你好");
   const sent = [];
@@ -110,12 +111,15 @@ try {
   });
   await click("发送");
   await page.getByLabel("主会话输入").fill("新草稿");
+  await click("打开记忆");
   await click("带上个人背景，发送第一问");
+  await click("打开记忆");
   await page.getByRole("button", { name: "我的资料与偏好" }).waitFor();
   await click("我的资料与偏好");
   page.once("dialog", (d) => d.accept());
   await click("删除个人资料");
   await page.getByText("让 X 了解我").waitFor();
+  await click("打开主会话");
   assert.equal(await page.getByLabel("主会话输入").inputValue(), "新草稿");
   assert.equal(sent.length, 2);
   assert.ok(sent[0].personal.style);

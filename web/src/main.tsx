@@ -35,6 +35,7 @@ import { Conversation } from "./conversation";
 import "./style.css";
 import "./conversation.css";
 import "./workbench.css";
+import "./mobile.css";
 
 const store = "latentlink.local-demo.v1";
 const tabs = ["发现", "对话", "关注", "材料", "偏好"] as const;

@@ -114,6 +114,73 @@ try {
   await page.locator(".assistant .file").waitFor();
   await page.setViewportSize({ width: 320, height: 812 });
   await snapshot("narrow");
+  const draft = page.getByLabel("主会话输入");
+  await draft.fill("继续讨论");
+  await click("话题列表");
+  await page.locator(".refDialog details summary").first().click();
+  await page.locator(".refDialog .insert").first().click();
+  await click("打开记忆");
+  await page.locator(".discover > summary").click();
+  await page.getByLabel("本地整理新消息").waitFor();
+  await snapshot("memory");
+  await click("打开设置");
+  await page.getByText("个人工具与凭据", { exact: true }).waitFor();
+  await snapshot("settings");
+  await click("打开附件");
+  await page.getByLabel("查找附件").fill("测试.txt");
+  await snapshot("files");
+  await click("再次附加 测试.txt");
+  await page.locator(".compose .file").waitFor();
+  await page.locator(".compose .ref").waitFor();
+  assert.equal(await draft.inputValue(), "继续讨论");
+  await click("打开记忆");
+  await click("打开主会话");
+  for (const [width, height] of [
+    [320, 640],
+    [390, 844],
+    [844, 390],
+    [768, 1024],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(100);
+    const fits = await page.evaluate(() => {
+      const send = document.querySelector(".compose button[type=submit]");
+      const rect = send.getBoundingClientRect();
+      return (
+        document.documentElement.scrollHeight <= innerHeight + 1 &&
+        document.documentElement.scrollWidth <= innerWidth + 1 &&
+        rect.bottom <= innerHeight &&
+        rect.right <= innerWidth &&
+        document.querySelector(".timeline").clientHeight > 0 &&
+        !document.querySelector(".sidePane").clientHeight
+      );
+    });
+    assert.ok(fits, "mobile layout at " + width);
+    await snapshot("draft-" + width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Model a keyboard that only resizes the visual viewport.
+  await draft.focus();
+  await page.evaluate(() => {
+    Object.defineProperty(visualViewport, "height", {
+      configurable: true,
+      value: 370,
+    });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await page.locator(".mobileNav").waitFor({ state: "hidden" });
+  const send = await page.locator(".compose button[type=submit]").boundingBox();
+  assert.ok(send && send.y >= 0 && send.y + send.height <= 370);
+  await snapshot("keyboard");
+  await page.evaluate(() => {
+    delete visualViewport.height;
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await page.locator(".mobileNav").waitFor();
+  assert.equal(await draft.inputValue(), "继续讨论");
+  await click("移除引用");
+  await click("移除 测试.txt");
+  await page.locator(".compose .file").waitFor({ state: "detached" });
   await page.locator(".assistant .file button[aria-label^=再次附加]").click();
   await page.locator(".compose .file").waitFor();
   await page.locator(".compose button[aria-label^=移除]").click();

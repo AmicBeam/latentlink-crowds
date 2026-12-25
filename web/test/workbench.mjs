@@ -263,6 +263,7 @@ for i in range(28):
   await checkQuotas();
   for (const width of [980, 320, 390, 1440]) {
     await page.setViewportSize({ width, height: 844 });
+    if (width < 980) await click("打开记忆");
     const overflow = await page.locator(".discover").evaluate((panel) => {
       const bad = [];
       if (panel.scrollWidth > panel.clientWidth + 1) bad.push("panel");
@@ -310,6 +311,7 @@ for i in range(28):
   await click("继续关注");
   await click("已解决");
   await page.setViewportSize({ width: 390, height: 844 });
+  await click("打开记忆");
   await page.locator(".discover article").first().scrollIntoViewIfNeeded();
   assert.ok(
     await page.evaluate(

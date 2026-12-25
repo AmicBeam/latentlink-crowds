@@ -1,0 +1,370 @@
+@media (max-width: 979.98px) {
+  .working > header,
+  .working .deskHead,
+  .working .desk[data-view="chat"] .sidePane,
+  .working .desk:not([data-view="chat"]) .centerPane,
+  .working .sidePart:not(.chosen),
+  .working .attachmentHint,
+  .working .chatNote:not([role="alert"]),
+  .working .emptyChat > svg {
+    display: none;
+  }
+  .working > main {
+    padding: 0;
+    max-width: none;
+  }
+  .working .desk:not([hidden]) {
+    --stroke: #dce9e6;
+    position: fixed;
+    inset: var(--screen-top, 0px) 0 auto;
+    height: 100vh;
+    height: var(--screen-height, 100dvh);
+    display: flex;
+    flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0
+      env(safe-area-inset-left);
+    background: white;
+    overflow: hidden;
+  }
+  .mobileHeader,
+  .mobileNav {
+    flex: none;
+    display: flex;
+    align-items: center;
+  }
+  .mobileHeader {
+    min-height: 56px;
+    gap: 8px;
+    padding: 4px 10px 4px 16px;
+    border-bottom: 1px solid var(--stroke);
+  }
+  .mobileHeader h1 {
+    font-size: 18px;
+    letter-spacing: -0.4px;
+    margin: 0;
+  }
+  .mobileHeader > button {
+    min-width: 40px;
+    min-height: 44px;
+    color: #476075;
+  }
+  .mobileHeader > button:first-of-type {
+    margin-left: auto;
+  }
+  .mobileHeader dialog p {
+    margin-bottom: 14px;
+    line-height: 1.65;
+  }
+  .mobileNav {
+    border-top: 1px solid var(--stroke);
+    padding: 4px 6px max(5px, env(safe-area-inset-bottom));
+    justify-content: space-around;
+  }
+  .mobileNav button {
+    position: relative;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 50px;
+    font-size: 12px;
+    color: #5d6e7f;
+    border-radius: 14px;
+  }
+  .mobileNav [aria-current] {
+    background: #e3f6ef;
+    color: #086555;
+  }
+  .mobileNav button span {
+    position: absolute;
+    top: 1px;
+    left: calc(50% + 8px);
+    min-width: 17px;
+    border-radius: 12px;
+    color: white;
+    background: var(--sea);
+    font-size: 11px;
+  }
+  .working .desk :is(.centerPane, .sidePane, .sideScroll),
+  .working .desk .conversation:not([hidden]) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    background: #f4f8f8;
+  }
+  .working .desk .timeline,
+  .working .desk .sidePart.chosen {
+    flex: 1;
+    min-height: 0;
+    display: block;
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px max(12px, calc((100% - 680px) / 2));
+  }
+  .working .desk .sidePart.chosen {
+    padding-bottom: 36px;
+    overflow-wrap: anywhere;
+  }
+  .working .desk .timeline:has(.emptyChat) {
+    display: grid;
+    place-items: center;
+  }
+  .working .emptyChat {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+  }
+  .working .emptyArt {
+    display: inline-block;
+    width: clamp(115px, 24dvh, 208px);
+  }
+  .working .emptyChat h3 {
+    font-size: 21px;
+    margin: 0 0 5px;
+  }
+  .working .emptyChat p {
+    color: #607283;
+  }
+  .working .starters {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .working .starters button {
+    font-size: 13px;
+    color: var(--sea);
+    border: 1px solid #cee3dd;
+    border-radius: 20px;
+    background: white;
+    padding: 10px;
+  }
+  .working .desk .turn {
+    margin: 0 0 16px;
+    padding: 8px 13px 14px;
+    border-radius: 6px 17px 17px;
+    border: 1px solid var(--stroke);
+    background: white;
+  }
+  .working .desk .user {
+    width: fit-content;
+    max-width: 96%;
+    margin-left: auto;
+    background: #def7ed;
+    border-color: #c3ebde;
+    border-radius: 17px 6px 17px 17px;
+  }
+  .working .desk .turnLabel {
+    flex-wrap: wrap;
+    gap: 0 5px;
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+  .working .turnLabel button {
+    min-height: 36px;
+    min-width: 35px;
+    color: #386862;
+    font-size: 12px;
+  }
+  .working .desk .turn > p,
+  .working .desk .reply {
+    font-size: 16px;
+    line-height: 1.65;
+  }
+  .working .desk .compose {
+    flex: none;
+    display: grid;
+    grid-template-columns: auto auto auto 40px;
+    grid-template-rows: minmax(0, auto) auto 40px;
+    align-items: center;
+    justify-content: space-between;
+    width: min(680px, calc(100% - 20px));
+    max-height: max(170px, 55%);
+    margin: 4px auto 10px;
+    padding: 9px 9px 7px;
+    border: 1px solid #bedbd5;
+    border-radius: 20px;
+    box-shadow: 0 4px 14px #173f3a0a;
+  }
+  .working .desk .compose:focus-within {
+    border-color: #14856e;
+  }
+  .working .compose :is(.attachmentPanel, .composeActions) {
+    display: contents;
+  }
+  .working .compose .composeContext {
+    grid-column: 1 / -1;
+    min-width: 0;
+    min-height: 0;
+    max-height: min(30dvh, 210px);
+    align-self: stretch;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .working .compose .files {
+    margin: 0 0 6px;
+  }
+  .working .compose .inline {
+    margin: 6px 0;
+  }
+  .working .compose textarea {
+    grid-column: 1 / -1;
+    min-width: 0;
+    field-sizing: content;
+    min-height: 42px;
+    max-height: 14dvh;
+    resize: none;
+    padding: 4px 5px;
+    margin: 0 0 5px;
+    line-height: 1.5;
+  }
+  .working .compose .attachmentTools {
+    order: 1;
+    gap: 2px;
+    flex-wrap: nowrap;
+  }
+  .working .compose .attachmentTools label > svg {
+    display: none;
+  }
+  .working .compose .attachmentTools select {
+    max-width: 96px;
+    font-size: 13px;
+    min-height: 40px;
+  }
+  .working .compose .composeActions button,
+  .working .compose .attachmentTools button {
+    margin: 0;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0 7px;
+    font-size: 13px;
+    gap: 4px;
+    color: var(--sea);
+    border: 0;
+    background: #edf6f3;
+    border-radius: 13px;
+  }
+  .working .compose .composeActions button {
+    order: 2;
+  }
+  .working .compose .attachmentTools button,
+  .working .compose .composeActions button[type="submit"] {
+    font-size: 0;
+    gap: 0;
+    padding: 0;
+  }
+  .working .compose .attachmentTools button svg,
+  .working .compose .composeActions button[type="submit"] svg {
+    width: 20px;
+    height: 20px;
+  }
+  .working .compose .composeActions button[type="submit"] {
+    grid-column: 4;
+  }
+  .working
+    .compose
+    .composeActions
+    :is(button[type="submit"], button[aria-pressed="true"]) {
+    background: var(--sea);
+    color: white;
+  }
+  .working .desk .restore,
+  .working .centerPane > [role="alert"],
+  .working .sideScroll > [role="alert"] {
+    background: #fff1e5;
+    color: #914120;
+    margin: 0;
+    padding: 8px 14px;
+    font-size: 14px;
+  }
+  .working
+    .desk
+    .sidePart
+    :is(.ledger, .scope, .box, .toolSettings, .bot-pair) {
+    background: white;
+    border-radius: 15px;
+    border: 1px solid var(--stroke);
+    margin: 0 0 12px;
+    padding: 12px 14px;
+  }
+  .working .desk .scope h3,
+  .working .desk .scope > p {
+    display: block;
+  }
+  .working .desk .profileBar {
+    margin: 12px 0 0;
+    gap: 14px;
+  }
+  .working .sidePart .sub {
+    margin: 20px 0 10px;
+  }
+  .working .desk .sidePart h3 {
+    font-size: 16px;
+  }
+  .working .sidePart .box label {
+    margin-bottom: 6px;
+  }
+  .working .filesPane .file {
+    background: white;
+    padding: 12px;
+  }
+  .working .desk .fileRow :is(button, a) {
+    min-width: 36px;
+    min-height: 40px;
+  }
+  .working .deviceControls {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .working .desk .sidePart :is(input:not([type="checkbox"]), textarea),
+  .working .refDialog input {
+    font-size: 16px;
+  }
+  .working .desk[data-keyboard] .mobileNav {
+    display: none;
+  }
+  .working .desk[data-keyboard] .compose {
+    max-height: 68%;
+  }
+}
+@media (max-width: 389px) {
+  .working .compose .composeActions button:first-child {
+    font-size: 0;
+    gap: 0;
+    padding: 0;
+  }
+  .working .compose .attachmentTools select {
+    max-width: 86px;
+  }
+  .working .compose .newTopic svg {
+    display: none;
+  }
+}
+@media (max-width: 979.98px) and (max-height: 540px) {
+  .mobileHeader {
+    min-height: 42px;
+    padding-block: 0;
+  }
+  .mobileNav button {
+    flex-direction: row;
+    min-height: 36px;
+    gap: 5px;
+  }
+  .working .desk .compose {
+    max-height: max(152px, 68%);
+    margin-block: 0 4px;
+    padding-block: 5px;
+  }
+  .working .compose textarea {
+    min-height: 32px;
+    max-height: 44px;
+  }
+  .working .emptyArt,
+  .working .emptyChat .starters {
+    display: none;
+  }
+}

@@ -5,6 +5,12 @@ import { Discovery, type Resume } from "./discovery";
 import { PersonalTools } from "./personal-tools";
 import { TopicRail } from "./workbench";
 import {
+  MobileHeader,
+  MobileNav,
+  useMobileDesk,
+  type MobilePage,
+} from "./mobile";
+import {
   Brain,
   FolderOpen,
   PanelRight,
@@ -88,6 +94,19 @@ export function Live() {
   const [space, setSpace] = useState<Workspace>();
   const [intro, setIntro] = useState<Intro>();
   const [setup, showSetup] = useState(false);
+  const { mobile, desk } = useMobileDesk(!!space && !setup);
+  const [inChat, setInChat] = useState(true);
+  const page = inChat ? "chat" : panel;
+  const showSettings = panel === "settings" && (mobile ? !inChat : !collapsed);
+  function navigate(next: MobilePage) {
+    setInChat(next === "chat");
+    if (next !== "chat") setPanel(next);
+  }
+  function returnToChat(action: () => void) {
+    if (!mobile) return action();
+    navigate("chat");
+    requestAnimationFrame(action);
+  }
   const [style, useStylePref] = useState(true);
   const [background, includeBackground] = useState(false);
   const [generation, bump] = useState(0);
@@ -126,12 +145,7 @@ export function Live() {
     }
   }
   useEffect(() => {
-    if (
-      !space ||
-      online === undefined ||
-      bot === "setup" ||
-      (panel !== "settings" && window.innerWidth >= 980)
-    )
+    if (!space || online === undefined || bot === "setup" || !showSettings)
       return;
     let disposed = false;
     const timer = setInterval(
@@ -153,12 +167,12 @@ export function Live() {
       disposed = true;
       clearInterval(timer);
     };
-  }, [panel, bot, online, space]);
+  }, [showSettings, bot, online, space]);
   useEffect(() => {
-    if (panel !== "settings" || collapsed || setup) {
+    if (!showSettings || setup) {
       if (secretField.current) secretField.current.value = "";
     }
-  }, [panel, collapsed, setup]);
+  }, [showSettings, setup]);
   function replace(next: Workspace) {
     setSpace(next);
     choose((ids) =>
@@ -272,6 +286,7 @@ export function Live() {
       newTopic = false,
     }: { withGoal?: boolean; newTopic?: boolean } = {},
   ) {
+    if (mobile) navigate("chat");
     const useBackground = withGoal || background;
     const personal =
       intro?.profile && (style || useBackground)
@@ -431,7 +446,20 @@ export function Live() {
                 }
               />
             )}
-            <div hidden={setup} className={collapsed ? "desk folded" : "desk"}>
+            <div
+              ref={desk}
+              hidden={setup}
+              data-view={page}
+              className={collapsed ? "desk folded" : "desk"}
+            >
+              {mobile && (
+                <MobileHeader
+                  page={page}
+                  busy={busy}
+                  pending={!!pending}
+                  refresh={() => void perform(reload)}
+                />
+              )}
               <TopicRail
                 habits={space.habits}
                 entries={entries}
@@ -467,7 +495,7 @@ export function Live() {
                     <PanelRight size={18} />
                   </button>
                 </div>
-                {!edit && warning}
+                {!edit && (!mobile || inChat) && warning}
                 {restore && !busy && (
                   <button
                     className="restore"
@@ -527,6 +555,7 @@ export function Live() {
                   </button>
                 </div>
                 <div className="sideScroll">
+                  {mobile && !inChat && !edit && warning}
                   <section
                     className={
                       "sidePart memoryPane" +
@@ -550,7 +579,11 @@ export function Live() {
                                 disabled={
                                   !entries.some((e) => e.topic === r.topic)
                                 }
-                                onClick={() => chat.current?.openTopic(r.topic)}
+                                onClick={() =>
+                                  returnToChat(() =>
+                                    chat.current?.openTopic(r.topic),
+                                  )
+                                }
                               >
                                 {entries
                                   .find((e) => e.topic === r.topic)
@@ -797,7 +830,7 @@ export function Live() {
                             .includes(fileFilter.toLowerCase()),
                         )}
                       refresh={() => void perform(reload)}
-                      again={(f) => chat.current?.attach(f)}
+                      again={(f) => returnToChat(() => chat.current?.attach(f))}
                       busy={busy}
                     />
                     {!entries.some((m) =>
@@ -818,10 +851,9 @@ export function Live() {
                       (panel === "settings" ? " chosen" : "")
                     }
                   >
-                    {!collapsed &&
-                      (panel === "settings" || window.innerWidth < 980) && (
-                        <PersonalTools api={api} disabled={busy} />
-                      )}
+                    {showSettings && (
+                      <PersonalTools api={api} disabled={busy} />
+                    )}
                     <h3>飞书与设备</h3>
                     {!bot && <p>独立飞书机器人尚未配置。</p>}
                     {bot === "setup" && (
@@ -992,6 +1024,13 @@ export function Live() {
                   </section>
                 </div>
               </aside>
+              {mobile && (
+                <MobileNav
+                  page={page}
+                  select={navigate}
+                  selected={selected.length}
+                />
+              )}
               <dialog
                 ref={dlg}
                 aria-labelledby="liveTitle"
