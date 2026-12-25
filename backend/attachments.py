@@ -244,8 +244,8 @@ def commit(db, key, message, temporary, outputs):
             (message, int(time.time()) + WEEK, key),
         )
     for name, raw in outputs:
-        budget(db, len(raw) * 2)
-        pic = raw if name.endswith(".png") else None
+        pic = raw if name.lower().endswith(".png") else None
+        budget(db, len(raw) + len(pic or b""))
         db.execute(
             "INSERT INTO files(id,name,size,message,expires,raw,picture,cut) VALUES(?,?,?,?,?,?,?,0)",
             (str(uuid4()), name, len(raw), message, int(time.time()) + WEEK, raw, pic),

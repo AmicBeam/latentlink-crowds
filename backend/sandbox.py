@@ -36,7 +36,6 @@ BINARIES = [
     "dash",
     "python3.12",
 ]
-SUFFIXES = {"csv", "txt", "md", "json", "png", "xlsx", "py", "sh"}
 
 
 def command():
@@ -110,26 +109,41 @@ def command():
     return args
 
 
+def pdf_envelope(raw):
+    # Check framing only. Never parse untrusted document objects in the broker.
+    if not re.match(rb"%PDF-(?:1\.[0-7]|2\.0)[\r\n]", raw):
+        return False
+    trailer = re.search(rb"startxref\s+([0-9]{1,10})\s+%%EOF\s*\Z", raw[-1024:])
+    if not trailer:
+        return False
+    offset = int(trailer[1])
+    # A conventional cross-reference table or an indirect xref stream.
+    return bool(re.match(rb"(?:xref|\d+\s+\d+\s+obj)\b", raw[offset : offset + 64]))
+
+
 def check_file(name, raw):
+    # A single safe path component, including names without an extension.
     if (
-        not re.fullmatch(r"[\w\- ()一-龥.]{1,100}\.[a-z0-9]+", name)
-        or name.startswith(".")
+        not name
+        or len(name.encode()) > 220
+        or name.startswith((".", " "))
+        or name.endswith((".", " "))
+        or re.search(r'[/\\:*?"<>|\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]', name)
         or not 0 < len(raw) <= EXPORT_LIMIT
     ):
         raise ValueError("invalid file")
-    ext = name.rsplit(".", 1)[1]
-    if ext not in SUFFIXES:
-        raise ValueError("unsupported type")
+    ext = name.rpartition(".")[2].lower() if "." in name else ""
     if ext == "png":
         if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("invalid image")
+    elif ext == "pdf":
+        if not pdf_envelope(raw):
+            raise ValueError("invalid PDF")
     elif ext == "xlsx":
         if not raw.startswith(b"PK\x03\x04"):
             raise ValueError("invalid workbook")
     elif ext == "csv":
         raw = attachments.deliver(raw.decode("utf-8-sig"), "csv")[0][1]
-    else:
-        raw.decode()
     return raw
 
 

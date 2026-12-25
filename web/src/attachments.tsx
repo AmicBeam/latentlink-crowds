@@ -14,6 +14,10 @@ import "./attachments.css";
 export type Media = { files: string[]; temporary: boolean; output: string };
 const allowed =
   ".png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.md,.csv,.json,.log,.py,.sh,.ts,.js,.yaml,.yml,.xml,.html,.css,.sql,.toml,.srt";
+const uploadExtensions = new Set(allowed.split(","));
+function canReattach(name: string) {
+  return uploadExtensions.has(name.slice(name.lastIndexOf(".")).toLowerCase());
+}
 export const formats: Record<string, string> = {
   "": "对话回复",
   md: "Markdown 文档",
@@ -125,7 +129,7 @@ export function Files({
                   <X size={17} />
                 </button>
               )}
-              {!expired && again && !f.name.endsWith(".xlsx") && (
+              {!expired && again && canReattach(f.name) && (
                 <button
                   type="button"
                   title="再次附加到输入框"

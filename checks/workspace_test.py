@@ -1,16 +1,20 @@
 """Offline tests. No real credentials, repositories or owner DB."""
 
 import base64
+import io
 import json
 import os
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from PIL import Image
+from pypdf import PdfReader
 
 from backend import sandbox, workspace
 from backend.server import create_app
@@ -59,8 +63,21 @@ open('hidden','w').write('test')
             sandbox.execute(
                 "python", "import os; os.symlink('/job.py','out/no.py')", {}
             )
-        with self.assertRaises(ValueError):
-            sandbox.execute("sh", "echo test >out/no.html", {})
+        for name in (
+            "../outside",
+            "bad/name",
+            "bad\\name",
+            ".hidden",
+            "a\nb",
+            "abc\u202eexe",
+            "a" * 221,
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                sandbox.check_file(name, b"data")
+        with self.assertRaises(subprocess.CalledProcessError):
+            sandbox.execute("sh", "mkdir out/nested", {})
+        with self.assertRaises(subprocess.CalledProcessError):
+            sandbox.execute("sh", "for i in 1 2 3 4 5; do echo x > out/$i; done", {})
         status, _, files = sandbox.execute("sh", "echo test >out/fail.txt;exit 1", {})
         self.assertNotEqual(status, 0)
         self.assertFalse(files)
@@ -106,15 +123,146 @@ class Workspace(unittest.TestCase):
         )
         return workspace.Tools(payload["_workspace"])
 
-    def upload(self, text):
-        return self.web.post(
+    def plan(self, ids):
+        fields = {"question": "合并两张图片", "facts": [], "refs": [], "files": ids}
+        preview = self.web.post("/api/preview", json=fields).json()
+        return {
+            **fields,
+            "version": preview["version"],
+            "key": str(uuid4()),
+            "consent": True,
+        }
+
+    def upload(self, raw, name="resume.txt"):
+        response = self.web.post(
             "/api/files",
-            content=text.encode(),
+            content=raw.encode() if isinstance(raw, str) else raw,
             headers={
                 "content-type": "application/octet-stream",
-                "x-file-name": "resume.txt",
+                "x-file-name": name,
             },
-        ).json()["id"]
+        )
+        return response.json()["id"]
+
+    def test_pdf_delivery(self):
+        ids = []
+        for width in (72, 144):
+            buf = io.BytesIO()
+            Image.new("RGB", (width, 180), "red").save(buf, "PNG")
+            ids.append(self.upload(buf.getvalue(), f"page{width}.png"))
+
+        async def merge(payload):
+            tools = workspace.Tools(payload["_workspace"])
+            self.assertIn("任意格式", tools.specs[0]["description"])
+            script = """
+from PIL import Image
+pages = [Image.open(path).convert('RGB') for path in PATHS]
+pages[0].save('out/合并.pdf', save_all=True, append_images=pages[1:], resolution=72)
+""".replace("PATHS", repr(list(tools.files)))
+            result = tools(
+                "item/tool/call",
+                {
+                    "tool": "run_script",
+                    "arguments": {"language": "python", "code": script},
+                },
+            )
+            self.assertTrue(result["success"], result)
+            self.assertIn("合并.pdf", result["contentItems"][0]["text"])
+            yield "exports", tools.artifacts()
+            yield "result", "已生成合并.pdf"
+
+        with patch("backend.stream.events", merge):
+            turn = self.web.post(
+                "/api/turn",
+                json=self.plan(ids),
+                headers={"Accept": "application/x-ndjson"},
+            )
+        entries = json.loads(turn.text.splitlines()[-1])["workspace"]["entries"]
+        pdf = next(item for item in entries[-1]["files"] if item["name"] == "合并.pdf")
+        url = "/api/files/" + pdf["id"]
+        with TestClient(self.web.app, base_url="https://x.test") as guest:
+            self.assertEqual(guest.get(url).status_code, 401)
+        self.assertEqual(self.web.get(url + "?preview=true").status_code, 404)
+        download = self.web.get(url)
+        self.assertIn("attachment", download.headers["content-disposition"])
+        self.assertEqual(
+            [
+                int(p.mediabox.width)
+                for p in PdfReader(io.BytesIO(download.content)).pages
+            ],
+            [72, 144],
+        )
+        tools = self.turn("继续")
+        path = next(p for p in tools.files if p.endswith("合并.pdf"))
+        self.assertEqual(base64.b64decode(tools.files[path]["data"]), download.content)
+        self.assertIn(
+            "pypdf",
+            self.call(tools, "read_material", path=path)["contentItems"][0]["text"],
+        )
+        for invalid in (
+            b"renamed",
+            download.content[:-5],
+            download.content.replace(b"startxref", b"brokenref"),
+            download.content + b" " * sandbox.EXPORT_LIMIT,
+        ):
+            with self.assertRaises(ValueError):
+                sandbox.check_file("bad.pdf", invalid)
+
+    def test_arbitrary_files(self):
+        async def generate(payload):
+            tools = workspace.Tools(payload["_workspace"])
+            result = self.call(
+                tools,
+                "run_script",
+                language="python",
+                code=r"""
+from zipfile import ZipFile
+with ZipFile("out/资料包.ZIP", "w") as z:
+    z.writestr("test", b"\x00\xff")
+open("out/demo.html", "wb").write(b"<script>throw 1</script>")
+open("out/raw.custom-v2", "wb").write(b"\xff\xfe\x00")
+open("out/README", "wb").write(b"ok")
+""",
+            )
+            self.assertTrue(result["success"], result)
+            yield "exports", tools.artifacts()
+            yield "result", "完成"
+
+        with patch("backend.stream.events", generate):
+            turn = self.web.post(
+                "/api/turn",
+                json=self.plan([]),
+                headers={"Accept": "application/x-ndjson"},
+            )
+        entries = json.loads(turn.text.splitlines()[-1])["workspace"]["entries"]
+        files = {f["name"]: "/api/files/" + f["id"] for f in entries[-1]["files"]}
+        data = {}
+        for name in ("资料包.ZIP", "demo.html", "raw.custom-v2", "README"):
+            response = self.web.get(files[name])
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.headers["content-type"], "application/octet-stream"
+            )
+            self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+            self.assertIn("attachment", response.headers["content-disposition"])
+            self.assertEqual(
+                self.web.get(files[name] + "?preview=true").status_code, 404
+            )
+            data[name] = response.content
+        with zipfile.ZipFile(io.BytesIO(data["资料包.ZIP"])) as archive:
+            self.assertEqual(archive.read("test"), b"\x00\xff")
+        self.assertEqual(data["raw.custom-v2"], b"\xff\xfe\x00")
+        self.assertEqual(data["demo.html"], b"<script>throw 1</script>")
+        self.assertEqual(data["README"], b"ok")
+        tools = self.turn("继续")
+        path = next(p for p in tools.files if p.endswith(".custom-v2"))
+        self.assertIn(
+            "run_script",
+            self.call(tools, "read_material", path=path)["contentItems"][0]["text"],
+        )
+        self.assertEqual(
+            base64.b64decode(tools.files[path]["data"]), data["raw.custom-v2"]
+        )
 
     def test_material_scope(self):
         fid = self.upload("123")

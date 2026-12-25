@@ -1,6 +1,7 @@
 """Per-turn capabilities. Only the trusted broker sees repository IDs and material bytes."""
 
 import base64
+import codecs
 import json
 import re
 import subprocess
@@ -145,6 +146,24 @@ def spec(name, description, /, **fields):
     }
 
 
+def material_text(item):
+    text = item["body"]
+    if not text:
+        raw = base64.b64decode(item["data"])
+        # A byte limit may split a multi-byte character. Never send binary as text.
+        try:
+            text = codecs.getincrementaldecoder("utf-8-sig")().decode(
+                raw[:48000], final=len(raw) <= 48000
+            )
+        except UnicodeDecodeError:
+            text = None
+        if not text or "\x00" in text or raw.startswith(b"%PDF-"):
+            return (
+                "文件没有可用的预提取正文，请用 run_script 按格式读取，PDF 可用 pypdf。"
+            )
+    return text[:12000] + ("\n[正文截断]" if item["cut"] or len(text) > 12000 else "")
+
+
 class Tools:
     def __init__(self, info):
         self.files = info["files"]
@@ -161,7 +180,10 @@ class Tools:
         self.specs = [
             spec(
                 "run_script",
-                "离线运行 Python 3.12 或 POSIX sh。每次 /work 重建。文件只读，保存交付文件到 out/，最多4份共6MiB，可用 png、xlsx、csv、txt、md、json、py、sh。Python 有 PIL、xlsxwriter、pypdf，中文字体 /font.ttc。打印必要结果，最多12000字符。",
+                "离线运行 Python 3.12 或 POSIX sh。每次 /work 重建。输入文件只读，保存交付文件到 out/，"
+                f"最多4份共{sandbox.EXPORT_LIMIT // sandbox.MIB}MiB。支持任意格式的非空普通文件，可无扩展名。"
+                "使用简短安全的文件名，不用隐藏文件、子目录或链接。"
+                "Python 有 PIL、xlsxwriter、pypdf，中文字体 /font.ttc。打印必要结果，最多12000字符。",
                 language="python 或 sh",
                 code="完整脚本",
             )
@@ -236,12 +258,7 @@ class Tools:
                     )
                     text = "已取得图片"
                 else:
-                    text = item["body"] or base64.b64decode(item["data"])[
-                        :48000
-                    ].decode(errors="replace")
-                    text = text[:12000] + (
-                        "\n[正文截断]" if item["cut"] or len(text) > 12000 else ""
-                    )
+                    text = material_text(item)
                 ok = True
             elif tool == "run_script" and self.runs < 4:
                 self.runs += 1
@@ -271,7 +288,7 @@ class Tools:
                         self.files["/reuse/" + name] = {
                             "data": base64.b64encode(data).decode(),
                             "body": None,
-                            "image": name.endswith(".png"),
+                            "image": name.lower().endswith(".png"),
                             "cut": False,
                         }
             else:
