@@ -190,6 +190,24 @@ class Mind(unittest.TestCase):
         self.assertEqual(self.snapshot("喜欢梨")["notes"][0]["tags"], [])
         self.assertFalse(any("苹果" in n["text"] for n in self.snapshot()["notes"]))
 
+    def test_light_and_embedding_continue_after_codex_limit(self):
+        self.settings(local=True, light=True, embedding=True, level="节约")
+        for text in ("苹果", "工作", "娱乐", "购物"):
+            self.send(text)
+        day = mind.today(int(time.time()))
+        with self.store.db() as db:
+            db.execute("INSERT INTO x_usage VALUES(?,'codex',3,50,0)", (day,))
+        for _ in range(8):
+            self.step()
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot["daily_limits"]["节约"], 3)
+        self.assertEqual(snapshot["web_limit"], 1)
+        self.assertEqual(
+            {u["service"]: u["calls"] for u in snapshot["usage"]},
+            {"light": 3, "embedding": 3, "codex": 3},
+        )
+        self.assertEqual(snapshot["pending"], 2)
+
     def test_semantic_only_and_revoke(self):
         self.settings(local=True, embedding=True, discover=True)
         self.send("怎么选代步工具？")

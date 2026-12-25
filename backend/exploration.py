@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import mind, observer
 from .errors import Conflict
 
+WEB_LIMITS = {"节约": 1, "标准": 3, "积极": 6}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS x_watches(
  source TEXT PRIMARY KEY REFERENCES x_notes(id) ON DELETE CASCADE,
@@ -313,9 +315,7 @@ def reserve(db, now):
         (sid, day),
     ).fetchone()[0]
     web_ok = (
-        w["state"] == "active"
-        and w["topic"]
-        and web_count < {"节约": 1, "标准": 3, "积极": 6}[grant.level]
+        w["state"] == "active" and w["topic"] and web_count < WEB_LIMITS[grant.level]
     )
     if not q and stage == "web" and not web_ok:
         db.execute(

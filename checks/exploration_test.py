@@ -268,6 +268,39 @@ class Exploration(unittest.TestCase):
         self.s.remember(other, "资料已过期", 0)
         self.assertFalse(self.info()["reports"])
 
+    def test_per_service_daily_limits(self):
+        self.grant(level="节约", light=True)
+        self.control()
+        self.send("另一个待整理问题")
+        self.send("再加一条待整理消息")
+        day = mind.today(self.now)
+        with self.s.db() as db:
+            db.execute("INSERT INTO x_usage VALUES(?,'light',2,50,0)", (day,))
+        for _ in range(4):
+            self.control("now")
+            self.tick(answer())
+        self.assertEqual(len(self.calls), 3)
+        with self.s.db() as db:
+            self.assertEqual(mind.spent(db, day, "codex"), 3)
+            self.assertEqual(mind.spent(db, day, "light"), 2)
+            self.assertIsNotNone(agenda.claim(db, {"light": "test"}, self.now))
+            self.assertIsNone(agenda.claim(db, {"light": "test"}, self.now))
+            self.assertEqual(mind.spent(db, day, "light"), 3)
+            self.assertEqual(mind.spent(db, day, "embedding"), 0)
+        self.grant(level="标准")
+        self.tick(answer())
+        self.assertEqual(len(self.calls), 4)
+        self.grant(level="节约")
+        self.control("now")
+        self.tick(answer())
+        self.assertEqual(len(self.calls), 4)
+        self.now += 86400
+        self.tick(answer())
+        self.assertEqual(len(self.calls), 5)
+        with self.s.db() as db:
+            self.assertEqual(mind.spent(db, mind.today(self.now), "codex"), 1)
+            self.assertEqual(mind.spent(db, mind.today(self.now), "light"), 0)
+
     def test_budget_lease_and_pause(self):
         self.grant(level="节约", light=True)
         self.control()

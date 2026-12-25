@@ -64,6 +64,8 @@ type Snapshot = {
     question: string | null;
   }[];
   grant: Grant;
+  daily_limits: Record<string, number>;
+  web_limit: number;
   services: Record<string, string>;
   mismatch: string[];
   notes: Note[];
@@ -84,6 +86,11 @@ type Snapshot = {
   usage: { service: string; calls: number; tokens: number; unknown: number }[];
 };
 const date = (ts: number) => new Date(ts * 1000).toLocaleDateString("zh-CN");
+const serviceNames: Record<string, string> = {
+  codex: "Codex",
+  light: "轻量模型",
+  embedding: "向量索引",
+};
 const phases: Record<string, string> = {
   draft: "待核实",
   active: "关注中",
@@ -471,22 +478,24 @@ export function Discovery({
                           value={g.level}
                           onChange={(e) => save({ level: e.target.value })}
                         >
-                          {["节约", "标准", "积极"].map((item, i) => (
-                            <option key={item} value={item}>
-                              {item} · {[3, 10, 20][i]} 次
-                            </option>
-                          ))}
+                          {Object.entries(snapshot.daily_limits).map(
+                            ([level, limit]) => (
+                              <option key={level} value={level}>
+                                {level} · 各 {limit} 次
+                              </option>
+                            ),
+                          )}
                         </select>
                       </label>
                       <small>
-                        Codex
-                        与轻量模型共享次数，向量单独计算。每个目标每日外查任务上限分别为
-                        1、3、6 次。
+                        Codex、轻量模型和向量索引分别计次，每天按北京时间零点重置。
+                        每个目标每天最多外查 {snapshot.web_limit} 次。
                       </small>
                       {snapshot.usage.map((u) => (
                         <p key={u.service}>
-                          {u.service} · 今日 {u.calls} 次 · {u.tokens} tokens{" "}
-                          {u.unknown ? "（部分未知）" : ""}
+                          {serviceNames[u.service] ?? u.service} · 今日已用{" "}
+                          {u.calls} / {snapshot.daily_limits[g.level]} 次 ·{" "}
+                          {u.tokens} tokens {u.unknown ? "（部分未知）" : ""}
                         </p>
                       ))}
                     </>

@@ -279,15 +279,10 @@ def today(now):
 
 
 def spent(db, day, service):
-    if service == "embedding":
-        return db.execute(
-            "SELECT coalesce(sum(calls),0) FROM x_usage WHERE day=? AND service='embedding'",
-            (day,),
-        ).fetchone()[0]
-    return db.execute(
-        "SELECT coalesce(sum(calls),0) FROM x_usage WHERE day=? AND service IN ('light','codex')",
-        (day,),
-    ).fetchone()[0]
+    row = db.execute(
+        "SELECT calls FROM x_usage WHERE day=? AND service=?", (day, service)
+    ).fetchone()
+    return row[0] if row else 0
 
 
 def snapshot(db, versions, q=""):
@@ -324,6 +319,8 @@ def snapshot(db, versions, q=""):
         ]
     return {
         "grant": grant,
+        "daily_limits": LIMITS,
+        "web_limit": exploration.WEB_LIMITS[grant.level],
         "resumable": continuity.resumable(db, grant),
         "habits": recall.ordering(db, grant, now),
         "patterns": recall.patterns(db, now)
