@@ -287,7 +287,8 @@ def reserve(db, now):
     ).fetchone():
         return
     day = mind.today(now)
-    if mind.spent(db, day, "codex") >= mind.LIMITS[grant.level]:
+    level = grant.level_for("codex")
+    if mind.spent(db, day, "codex") >= mind.LIMITS[level]:
         return
     # Separate alarm. Only explicitly approved questions can reach this path.
     q = db.execute(
@@ -314,9 +315,7 @@ def reserve(db, now):
         "SELECT coalesce(sum(tasks),0) FROM x_web_counts WHERE source=? AND day=?",
         (sid, day),
     ).fetchone()[0]
-    web_ok = (
-        w["state"] == "active" and w["topic"] and web_count < WEB_LIMITS[grant.level]
-    )
+    web_ok = w["state"] == "active" and w["topic"] and web_count < WEB_LIMITS[level]
     if not q and stage == "web" and not web_ok:
         db.execute(
             "UPDATE x_watches SET status='外查额度不足或权限变化',due=? WHERE source=?",

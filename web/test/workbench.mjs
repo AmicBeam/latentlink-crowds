@@ -240,6 +240,27 @@ for i in range(28):
   await topicResume.waitFor({ state: "detached" });
   await page.getByLabel("Codex 后台自主探索").click();
   await page.getByLabel("自动加入今后新提问").waitFor();
+  const quotas = page.getByRole("region", { name: "每日后台额度" });
+  const chooseQuota = async (name, level) => {
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith("/api/mind/grant") && r.request().method() === "POST",
+    );
+    await quotas.getByLabel(name + "每日额度").selectOption(level);
+    assert.equal((await saved).status(), 200);
+    await page.locator(".discover fieldset:not([disabled])").waitFor();
+  };
+  await chooseQuota("Codex", "积极");
+  await chooseQuota("轻量模型", "节约");
+  await chooseQuota("向量索引", "积极");
+  await chooseQuota("向量索引", "标准");
+  const checkQuotas = async () => {
+    assert.deepEqual(
+      await quotas.locator("select").evaluateAll((items) => items.map((s) => s.value)),
+      ["积极", "节约", "标准"],
+    );
+    assert.match(await quotas.innerText(), /每天最多外查 6 次/);
+  };
+  await checkQuotas();
   for (const width of [980, 320, 390, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     const overflow = await page.locator(".discover").evaluate((panel) => {

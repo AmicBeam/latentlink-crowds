@@ -83,6 +83,22 @@
   margin: 0;
   font-size: 14px;
 }
+.discover .dailyQuotas {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #d1e6e1;
+}
+.discover .dailyQuotas label {
+  justify-content: space-between;
+  margin: 0 0 3px;
+  font-size: 14px;
+}
+.discover .dailyQuotas select {
+  background: white;
+  padding: 7px;
+}
 .discover article {
   border-radius: 10px;
   background: white;

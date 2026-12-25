@@ -93,6 +93,22 @@ class Mind(unittest.TestCase):
                 422,
             )
             self.assertEqual(c.get("/api/mind").json()["services"], {})
+            saved = c.get("/api/mind").json()["grant"]
+            for invalid in ({"light": "无限"}, {"unknown": "标准"}):
+                self.assertEqual(
+                    c.post(
+                        "/api/mind/grant", json={**saved, "levels": invalid}
+                    ).status_code,
+                    422,
+                )
+            levels = {"codex": "积极", "light": "标准", "embedding": "节约"}
+            self.assertEqual(
+                c.post("/api/mind/grant", json={**saved, "levels": levels}).status_code,
+                200,
+            )
+            updated = c.get("/api/mind").json()["grant"]
+            self.assertEqual(updated["levels"], levels)
+            self.assertFalse(any(updated[k] for k in levels))
 
     def test_off_local_history_pause_and_hypotheticals(self):
         old = self.send("黄山预算三百")
@@ -207,6 +223,41 @@ class Mind(unittest.TestCase):
             {"light": 3, "embedding": 3, "codex": 3},
         )
         self.assertEqual(snapshot["pending"], 2)
+
+    def test_service_tiers_keep_legacy_settings_and_usage(self):
+        with self.store.db() as db:
+            db.execute(
+                "UPDATE x_grant SET settings=?",
+                (json.dumps({"local": True, "level": "节约"}),),
+            )
+            old = mind.read(db)
+            for service in ("codex", "light", "embedding"):
+                self.assertEqual(old.level_for(service), "节约")
+        self.settings(
+            light=True, embedding=True, levels={"light": "标准", "embedding": "积极"}
+        )
+        for i in range(2):
+            self.send(f"工作进度 {i}")
+        day = mind.today(int(time.time()))
+        with self.store.db() as db:
+            db.executemany(
+                "INSERT INTO x_usage VALUES(?,?,?,0,0)",
+                [(day, "light", 9), (day, "embedding", 19)],
+            )
+        for _ in range(4):
+            self.step()
+        snap = self.snapshot()
+        self.assertEqual(
+            {u["service"]: u["calls"] for u in snap["usage"]},
+            {"light": 10, "embedding": 20},
+        )
+        self.assertEqual(snap["pending"], 2)
+        self.assertEqual(snap["web_limit"], 1)
+        self.settings(levels={"codex": "积极", "light": "节约", "embedding": "积极"})
+        self.step()
+        self.assertEqual(self.snapshot()["pending"], 2)
+        self.assertEqual(self.snapshot()["web_limit"], 6)
+        self.assertEqual(len(self.provider.calls), 2)
 
     def test_semantic_only_and_revoke(self):
         self.settings(local=True, embedding=True, discover=True)

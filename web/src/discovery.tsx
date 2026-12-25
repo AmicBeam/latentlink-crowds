@@ -11,6 +11,8 @@ import type { Entry } from "./model";
 import "./discovery.css";
 
 import type { Habit } from "./ledger";
+const services = ["codex", "light", "embedding"] as const;
+type Service = (typeof services)[number];
 type Grant = {
   local: boolean;
   discover: boolean;
@@ -25,6 +27,7 @@ type Grant = {
   paused: boolean;
   rev: number;
   level: string;
+  levels?: Partial<Record<Service, string>>;
 };
 type Note = {
   id: string;
@@ -86,7 +89,7 @@ type Snapshot = {
   usage: { service: string; calls: number; tokens: number; unknown: number }[];
 };
 const date = (ts: number) => new Date(ts * 1000).toLocaleDateString("zh-CN");
-const serviceNames: Record<string, string> = {
+const serviceNames: Record<Service, string> = {
   codex: "Codex",
   light: "轻量模型",
   embedding: "向量索引",
@@ -471,33 +474,54 @@ export function Discovery({
                       <p>
                         远程处理可能产生费用。关闭单项会删除对应索引或候选并停止排队，无法撤回已发出的请求。
                       </p>
-                      <label>
-                        每日后台额度
-                        <select
-                          aria-label="后台额度"
-                          value={g.level}
-                          onChange={(e) => save({ level: e.target.value })}
-                        >
-                          {Object.entries(snapshot.daily_limits).map(
-                            ([level, limit]) => (
-                              <option key={level} value={level}>
-                                {level} · 各 {limit} 次
-                              </option>
-                            ),
-                          )}
-                        </select>
-                      </label>
-                      <small>
-                        Codex、轻量模型和向量索引分别计次，每天按北京时间零点重置。
-                        每个目标每天最多外查 {snapshot.web_limit} 次。
-                      </small>
-                      {snapshot.usage.map((u) => (
-                        <p key={u.service}>
-                          {serviceNames[u.service] ?? u.service} · 今日已用{" "}
-                          {u.calls} / {snapshot.daily_limits[g.level]} 次 ·{" "}
-                          {u.tokens} tokens {u.unknown ? "（部分未知）" : ""}
-                        </p>
-                      ))}
+                      <section className="dailyQuotas" aria-label="每日后台额度">
+                        <strong>每日后台额度</strong>
+                        {services.map((service) => {
+                          const name = serviceNames[service];
+                          const level = g.levels?.[service] ?? g.level;
+                          const usage = snapshot.usage.find(
+                            (item) => item.service === service,
+                          );
+                          return (
+                            <div key={service}>
+                              <label>
+                                {name}
+                                <select
+                                  aria-label={name + "每日额度"}
+                                  value={level}
+                                  onChange={(e) =>
+                                    save({
+                                      levels: {
+                                        ...g.levels,
+                                        [service]: e.target.value,
+                                      },
+                                    })
+                                  }
+                                >
+                                  {Object.entries(snapshot.daily_limits).map(
+                                    ([tier, limit]) => (
+                                      <option key={tier} value={tier}>
+                                        {tier} · {limit} 次
+                                      </option>
+                                    ),
+                                  )}
+                                </select>
+                              </label>
+                              <small>
+                                {!g[service] && "未开启 · "}
+                                今日已用 {usage?.calls ?? 0} /{" "}
+                                {snapshot.daily_limits[level]} 次
+                                {usage && ` · ${usage.tokens} tokens`}
+                                {usage?.unknown ? "（部分未知）" : ""}
+                              </small>
+                            </div>
+                          );
+                        })}
+                        <small>
+                          三项独立计次，北京时间零点重置。外查跟随 Codex 档位，
+                          每个目标每天最多外查 {snapshot.web_limit} 次。
+                        </small>
+                      </section>
                     </>
                   )}
                 </>

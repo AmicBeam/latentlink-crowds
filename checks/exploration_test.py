@@ -301,6 +301,22 @@ class Exploration(unittest.TestCase):
             self.assertEqual(mind.spent(db, mind.today(self.now), "codex"), 1)
             self.assertEqual(mind.spent(db, mind.today(self.now), "light"), 0)
 
+    def test_only_codex_tier_controls_exploration_and_web(self):
+        self.grant(level="节约", levels={"codex": "标准", "light": "积极"})
+        self.control(topic="公开主题", domain="example.org")
+        with self.s.db() as db:
+            day = mind.today(self.now)
+            db.execute("INSERT INTO x_usage VALUES(?,'codex',9,0,0)", (day,))
+            db.execute("INSERT INTO x_web_counts VALUES(?,?,2,2)", (day, self.id))
+        self.tick(answer())
+        self.assertEqual(self.calls[0]["topic"], "公开主题")
+        self.control("now")
+        self.tick(answer())
+        self.assertEqual(len(self.calls), 1)
+        self.grant(levels={"codex": "积极", "light": "节约"})
+        self.tick(answer())
+        self.assertEqual(len(self.calls), 2)
+
     def test_budget_lease_and_pause(self):
         self.grant(level="节约", light=True)
         self.control()

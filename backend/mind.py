@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS x_links(
 CREATE TABLE IF NOT EXISTS x_usage(
  day TEXT,service TEXT,calls INTEGER,tokens INTEGER,unknown INTEGER,PRIMARY KEY(day,service));
 """
+Level = Literal["节约", "标准", "积极"]
+Service = Literal["codex", "light", "embedding"]
 LIMITS = {"节约": 3, "标准": 10, "积极": 20}
 
 
@@ -50,7 +52,12 @@ class Settings(BaseModel):
     light: bool = False
     embedding: bool = False
     paused: bool = False
-    level: Literal["节约", "标准", "积极"] = "标准"
+    # Older grants carry only level. Untouched services retain that choice.
+    level: Level = "标准"
+    levels: dict[Service, Level] = Field(default_factory=dict)
+
+    def level_for(self, service: Service) -> Level:
+        return self.levels.get(service, self.level)
 
 
 class Grant(Settings):
@@ -320,7 +327,7 @@ def snapshot(db, versions, q=""):
     return {
         "grant": grant,
         "daily_limits": LIMITS,
-        "web_limit": exploration.WEB_LIMITS[grant.level],
+        "web_limit": exploration.WEB_LIMITS[grant.level_for("codex")],
         "resumable": continuity.resumable(db, grant),
         "habits": recall.ordering(db, grant, now),
         "patterns": recall.patterns(db, now)

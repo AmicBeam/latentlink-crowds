@@ -152,7 +152,7 @@ def claim(db, versions, now):
             ).fetchone()
         ):
             continue
-        if mind.spent(db, day, service) >= mind.LIMITS[grant.level]:
+        if mind.spent(db, day, service) >= mind.LIMITS[grant.level_for(service)]:
             continue
         item = db.execute(
             """SELECT j.source,j.tries,j.due,n.text FROM x_jobs j JOIN x_notes n ON j.source=n.id
